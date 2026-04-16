@@ -1,0 +1,185 @@
+# cloud-idaas-akless-alibabacloud-adapter
+
+[![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
+[![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.1b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+
+简体中文 | [English](README.md)
+
+IDaaS（身份即服务）AKless 适配器的 Python SDK —— 通过 IDaaS PAM（特权访问管理）获取 STS 临时凭证，实现无 AccessKey 访问阿里云服务。
+
+## 功能特性
+
+- **免 AK 认证**：无需长期 AccessKey，使用 OIDC Token 通过 IDaaS PAM 获取 STS 临时凭证，降低凭证泄露风险
+- **多 SDK 适配**：为多个阿里云官方 SDK 提供凭证提供器适配，包括 OSS V1、OSS V2 和 SLS
+- **自动凭证刷新**：内置凭证缓存和基于过期时间的自动刷新机制，确保凭证无缝轮转
+- **简单集成**：工厂类提供一行代码创建凭证提供器，最大程度降低集成成本
+
+## 环境要求
+
+- Python >= 3.9
+- 依赖：
+  - cloud-idaas-core >= 0.0.5b0
+  - alibabacloud-credentials >= 1.0.0
+  - oss2 >= 2.18.0
+  - alibabacloud-oss-v2 >= 1.0.0
+  - aliyun-log-python-sdk >= 0.9.0
+
+## 安装
+
+```bash
+pip install cloud-idaas-akless-alibabacloud-adapter
+```
+
+## 前置准备
+
+本 SDK 依赖 [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core/)，使用本适配器前需要先完成 IDaaS Core SDK 的初始化。
+
+1. 安装并配置 `cloud-idaas-core`，详情参见 [cloud-idaas-core README](https://github.com/aliyunidaas-lab/idaas-python-core-sdk/blob/main/README_zh.md)。
+
+2. 在配置文件中，将 `scope` 设置为 IDaaS PAM 内置 scope：
+
+   ```json
+   {
+       "scope": "urn:cloud:idaas:pam|.all"
+   }
+   ```
+
+3. 完成 IDaaS Core SDK 初始化：
+
+   ```python
+   from cloud_idaas.core import IDaaSCredentialProviderFactory
+
+   IDaaSCredentialProviderFactory.init()
+   ```
+
+## 快速开始
+
+最简单的使用方式是通过 `IDaaSPamAklessCredentialFactory` 工厂类：
+
+```python
+from cloud_idaas.core import IDaaSCredentialProviderFactory
+from cloud_idaas.adapter.alibabacloud.pam import IDaaSPamAklessCredentialFactory
+
+# 1. 初始化 IDaaS Core SDK
+IDaaSCredentialProviderFactory.init()
+
+# 2. 创建阿里云凭证提供器
+credentials_provider = IDaaSPamAklessCredentialFactory.get_alibaba_cloud_credentials_provider(
+    role_arn="acs:ram::123456789:role/your-role-name"
+)
+
+# 3. 获取凭证
+credentials = credentials_provider.get_credentials()
+print(credentials.access_key_id)
+print(credentials.access_key_secret)
+print(credentials.security_token)
+```
+
+> **提示**：`role_arn` 参数也可以通过环境变量 `ALIBABA_CLOUD_ROLE_ARN` 进行配置。
+
+## 使用示例
+
+### OSS V1 (oss2)
+
+```python
+import oss2
+from cloud_idaas.core import IDaaSCredentialProviderFactory
+from cloud_idaas.adapter.alibabacloud.pam import IDaaSPamAklessCredentialFactory
+
+# 初始化
+IDaaSCredentialProviderFactory.init()
+
+# 创建 OSS V1 凭证提供器
+oss_v1_provider = IDaaSPamAklessCredentialFactory.get_oss_v1_credential_provider(
+    role_arn="acs:ram::123456789:role/your-role-name"
+)
+
+# 配合 OSS V1 SDK 使用
+auth = oss2.ProviderAuthV4(oss_v1_provider)
+bucket = oss2.Bucket(auth, "https://oss-cn-hangzhou.aliyuncs.com", "your-bucket-name")
+```
+
+### OSS V2 (alibabacloud-oss-v2)
+
+```python
+import alibabacloud_oss_v2 as oss
+from cloud_idaas.core import IDaaSCredentialProviderFactory
+from cloud_idaas.adapter.alibabacloud.pam import IDaaSPamAklessCredentialFactory
+
+# 初始化
+IDaaSCredentialProviderFactory.init()
+
+# 创建 OSS V2 凭证提供器
+oss_v2_provider = IDaaSPamAklessCredentialFactory.get_oss_v2_credential_provider(
+    role_arn="acs:ram::123456789:role/your-role-name"
+)
+
+# 配合 OSS V2 SDK 使用
+cfg = oss.config.load_default()
+cfg.credentials_provider = oss_v2_provider
+cfg.region = "cn-hangzhou"
+client = oss.Client(cfg)
+```
+
+### SLS (aliyun-log-python-sdk)
+
+```python
+from aliyun.log import LogClient
+from cloud_idaas.core import IDaaSCredentialProviderFactory
+from cloud_idaas.adapter.alibabacloud.pam import IDaaSPamAklessCredentialFactory
+
+# 初始化
+IDaaSCredentialProviderFactory.init()
+
+# 创建 SLS 凭证提供器
+sls_provider = IDaaSPamAklessCredentialFactory.get_sls_credential_provider(
+    role_arn="acs:ram::123456789:role/your-role-name"
+)
+
+# 配合 SLS SDK 使用
+client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_provider)
+```
+
+## API 参考
+
+### IDaaSPamAklessCredentialFactory
+
+工厂类，提供静态方法创建凭证提供器。
+
+| 方法 | 返回类型 | 描述 |
+|------|----------|------|
+| `get_alibaba_cloud_credentials_provider(role_arn=None)` | `IDaaSPamAlibabaCloudCredentialsProvider` | 创建通用阿里云凭证提供器 |
+| `get_oss_v1_credential_provider(role_arn=None)` | `IDaaSPamOSSV1CredentialsProvider` | 创建 OSS V1 SDK 凭证提供器 |
+| `get_oss_v2_credential_provider(role_arn=None)` | `IDaaSPamOSSV2CredentialsProvider` | 创建 OSS V2 SDK 凭证提供器 |
+| `get_sls_credential_provider(role_arn=None)` | `IDaaSPamSLSCredentialsProvider` | 创建 SLS SDK 凭证提供器 |
+
+### IDaaSPamAlibabaCloudCredentialsProvider
+
+核心凭证提供器，使用 OIDC Token 从 PAM API 获取 STS 临时凭证。
+
+| 参数 | 类型 | 必填 | 默认值 | 描述 |
+|------|------|------|--------|------|
+| developer_api_endpoint | str | 是 | - | PAM Developer API 端点 |
+| idaas_instance_id | str | 是 | - | IDaaS 实例 ID |
+| role_arn | str | 否 | 环境变量 `ALIBABA_CLOUD_ROLE_ARN` | 要扮演的 RAM 角色 ARN |
+| duration_seconds | int | 否 | 3600 | 会话持续时间（秒），最小值 900 |
+| connect_timeout | int | 否 | 5000 | 连接超时时间（毫秒） |
+| read_timeout | int | 否 | 10000 | 读取超时时间（毫秒） |
+
+### 环境变量
+
+| 变量名 | 描述 |
+|--------|------|
+| `ALIBABA_CLOUD_ROLE_ARN` | RAM 角色 ARN，未显式提供 `role_arn` 时使用 |
+| `ALIBABA_CLOUD_OIDC_TOKEN_FILE` | OIDC Token 文件路径，用于 OIDC Token 提供器 |
+
+## 支持与反馈
+
+- **邮箱**：cloudidaas@list.alibaba-inc.com
+- **问题反馈**：如有问题或建议，请提交 Issue
+
+## 许可证
+
+本项目基于 [Apache License 2.0](LICENSE) 许可证授权。
