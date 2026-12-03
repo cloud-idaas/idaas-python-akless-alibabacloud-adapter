@@ -23,7 +23,10 @@ class IDaaSPamAklessCredentialFactory:
     """
 
     @staticmethod
-    def _create_base_provider(role_arn: Optional[str] = None) -> IDaaSPamAlibabaCloudCredentialsProvider:
+    def _create_base_provider(
+        role_arn: Optional[str] = None, *, duration_seconds: Optional[int] = None,
+        async_credential_update_enabled: bool = True,
+    ) -> IDaaSPamAlibabaCloudCredentialsProvider:
         """Create the underlying IDaaS PAM credentials provider.
 
         Args:
@@ -37,11 +40,16 @@ class IDaaSPamAklessCredentialFactory:
             developer_api_endpoint=IDaaSCredentialProviderFactory.get_developer_api_endpoint(),
             idaas_instance_id=IDaaSCredentialProviderFactory.get_idaas_instance_id(),
             role_arn=role_arn,
+            duration_seconds=duration_seconds,
+            async_credential_update_enabled=async_credential_update_enabled,
         )
 
     @staticmethod
     def get_alibaba_cloud_credentials_provider(
         role_arn: Optional[str] = None,
+        *,
+        duration_seconds: Optional[int] = None,
+        async_credential_update_enabled: bool = True,
     ) -> IDaaSPamAlibabaCloudCredentialsProvider:
         """Create an Alibaba Cloud general credentials provider.
 
@@ -52,11 +60,16 @@ class IDaaSPamAklessCredentialFactory:
         Returns:
             An ``IDaaSPamAlibabaCloudCredentialsProvider`` instance.
         """
-        return IDaaSPamAklessCredentialFactory._create_base_provider(role_arn)
+        return IDaaSPamAklessCredentialFactory._create_base_provider(
+            role_arn, duration_seconds=duration_seconds, async_credential_update_enabled=async_credential_update_enabled,
+        )
 
     @staticmethod
     def get_oss_v1_credential_provider(
         role_arn: Optional[str] = None,
+        *,
+        duration_seconds: Optional[int] = None,
+        async_credential_update_enabled: bool = True,
     ) -> IDaaSPamOSSV1CredentialsProvider:
         """Create an OSS V1 credentials provider.
 
@@ -67,12 +80,17 @@ class IDaaSPamAklessCredentialFactory:
         Returns:
             An ``IDaaSPamOSSV1CredentialsProvider`` instance.
         """
-        base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(role_arn)
+        base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(
+            role_arn, duration_seconds=duration_seconds, async_credential_update_enabled=async_credential_update_enabled,
+        )
         return IDaaSPamOSSV1CredentialsProvider(base_provider)
 
     @staticmethod
     def get_oss_v2_credential_provider(
         role_arn: Optional[str] = None,
+        *,
+        duration_seconds: Optional[int] = None,
+        async_credential_update_enabled: bool = True,
     ) -> IDaaSPamOSSV2CredentialsProvider:
         """Create an OSS V2 credentials provider.
 
@@ -83,12 +101,17 @@ class IDaaSPamAklessCredentialFactory:
         Returns:
             An ``IDaaSPamOSSV2CredentialsProvider`` instance.
         """
-        base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(role_arn)
+        base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(
+            role_arn, duration_seconds=duration_seconds, async_credential_update_enabled=async_credential_update_enabled,
+        )
         return IDaaSPamOSSV2CredentialsProvider(base_provider)
 
     @staticmethod
     def get_sls_credential_provider(
         role_arn: Optional[str] = None,
+        *,
+        duration_seconds: Optional[int] = None,
+        async_credential_update_enabled: bool = True,
     ) -> IDaaSPamSLSCredentialsProvider:
         """Create an SLS credentials provider.
 
@@ -99,5 +122,7 @@ class IDaaSPamAklessCredentialFactory:
         Returns:
             An ``IDaaSPamSLSCredentialsProvider`` instance.
         """
-        base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(role_arn)
+        base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(
+            role_arn, duration_seconds=duration_seconds, async_credential_update_enabled=async_credential_update_enabled,
+        )
         return IDaaSPamSLSCredentialsProvider(base_provider)

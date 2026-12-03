@@ -1,16 +1,23 @@
 """Tests for IDaaSPamAlibabaCloudCredentialsProvider."""
 
 import json
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 import os
 from unittest.mock import MagicMock, patch
 
 import pytest
+from alibabacloud_credentials.models import CredentialModel
+from alibabacloud_credentials.provider.refreshable import INT64_MAX
+from alibabacloud_credentials.provider.refreshable import RefreshResult as LegacyRefreshResult
 from alibabacloud_credentials.utils.auth_constant import OIDC_ROLE_ARN
 
 from cloud_idaas.adapter.alibabacloud.pam.credentials_provider import (
     IDaaSPamAlibabaCloudCredentialsProvider,
 )
-from cloud_idaas.core import CredentialException
+from cloud_idaas.core import ConcurrentOperationException, CredentialException
+from cloud_idaas.core.cache import CachedResultSupplier, RefreshResult
+from cloud_idaas.core.cache.stale_value_behavior import StaleValueBehavior
 from cloud_idaas.core.http.http_response import HttpResponse
 from tests.conftest import (
     SAMPLE_ACCESS_KEY_ID,
@@ -59,6 +66,219 @@ def _make_http_response(body: str) -> HttpResponse:
 # ===========================================================================
 # __init__ parameter validation tests
 # ===========================================================================
+
+
+@pytest.mark.parametrize("duration", [None, 900, 3600, 43200])
+def test_duration_query(duration, sample_sts_response):
+    provider = _build_provider(duration_seconds=duration)
+    assert provider.is_async_credential_update_enabled()
+    client = MagicMock()
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    provider._get_new_session_credentials(client)
+    query = parse_qs(urlsplit(client.send.call_args.args[0].url).query)
+    assert query["cloudAccountRoleExternalId"] == [provider.role_arn]
+    assert query.get("durationSeconds") == (None if duration is None else [str(duration)])
+
+
+@pytest.mark.parametrize("duration", [899, 43201, True, 900.5, "900"])
+def test_invalid_duration(duration):
+    with pytest.raises(ValueError, match="Session duration"):
+        _build_provider(duration_seconds=duration)
+
+
+def test_already_expired_pam_response_is_rejected(sample_sts_response):
+    provider = _build_provider()
+    sample_sts_response["cloudAccountRoleAccessCredential"]["alibabaCloudStsToken"]["expiration"] = "2000-01-01T00:00:00Z"
+    client = MagicMock()
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    with pytest.raises(CredentialException, match="expired"):
+        with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient", return_value=client):
+            provider.get_credentials()
+    assert provider.expiration is None
+
+
+def test_get_credentials_wraps_unexpected_refresh_errors():
+    provider = _build_provider()
+    client = MagicMock()
+    client.send.side_effect = TypeError("test transport failure")
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient", return_value=client):
+        with pytest.raises(CredentialException, match="Unable to obtain"):
+            provider.get_credentials()
+
+
+def test_get_credentials_wraps_concurrent_refresh_timeout():
+    provider = _build_provider()
+    received_at = datetime.now(timezone.utc)
+    clock = MagicMock(return_value=received_at)
+    result = RefreshResult.from_expiration("cached", received_at, received_at + timedelta(seconds=75))
+    supplier = CachedResultSupplier(
+        lambda: result, clock=clock, stale_value_behavior=StaleValueBehavior.STRICT,
+    )
+    assert supplier.get() == "cached"
+    clock.return_value = result.stale_time
+    supplier._refresh_lock = MagicMock()
+    supplier._refresh_lock.acquire.return_value = False
+
+    with patch.object(provider, "get_cached_result_supplier", return_value=supplier):
+        with pytest.raises(CredentialException, match="Unable to obtain") as error:
+            provider.get_credentials()
+
+    assert isinstance(error.value.cause, ConcurrentOperationException)
+    assert error.value.__cause__ is error.value.cause
+
+
+@pytest.mark.parametrize("seconds", [None, 75, -1])
+def test_get_credentials_uses_legacy_subclass_refresh_hook(seconds):
+    credential = CredentialModel(access_key_id="subclass-id")
+    options = {} if seconds is None else {"stale_time": int(datetime.now(timezone.utc).timestamp()) + seconds}
+
+    class LegacyProvider(IDaaSPamAlibabaCloudCredentialsProvider):
+        def _refresh_credentials(self):
+            return LegacyRefreshResult(value=credential, **options)
+
+    provider = LegacyProvider(
+        developer_api_endpoint="https://pam.example.com",
+        idaas_instance_id="test-instance-id",
+        role_arn="acs:ram::123456:role/test-role",
+        oidc_token_provider=MagicMock(),
+    )
+
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient") as transport:
+        if seconds == -1:
+            with pytest.raises(CredentialException, match="expired"):
+                provider.get_credentials()
+        else:
+            assert provider.get_credentials() is credential
+    transport.assert_not_called()
+
+    if seconds == 75:
+        refreshed = provider._refresh_credential()
+        assert refreshed.expires_at == datetime.fromtimestamp(options["stale_time"], timezone.utc)
+        assert refreshed.prefetch_time < refreshed.stale_time < refreshed.expires_at
+
+
+def test_legacy_refresh_hook_can_call_super(sample_sts_response):
+    class LegacyProvider(IDaaSPamAlibabaCloudCredentialsProvider):
+        def _refresh_credentials(self):
+            result = super()._refresh_credentials()
+            assert isinstance(result, LegacyRefreshResult)
+            assert result.stale_time() == int(SAMPLE_EXPIRATION_DATETIME.timestamp())
+            return result
+
+    oidc = MagicMock()
+    oidc.get_oidc_token.return_value = SAMPLE_OIDC_TOKEN
+    provider = LegacyProvider(
+        developer_api_endpoint="https://pam.example.com",
+        idaas_instance_id="test-instance-id",
+        role_arn="acs:ram::123456:role/test-role",
+        oidc_token_provider=oidc,
+    )
+    client = MagicMock()
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient", return_value=client):
+        assert provider.get_credentials().access_key_id == SAMPLE_ACCESS_KEY_ID
+
+
+@pytest.mark.parametrize("prefetch_offset", [-10, 10])
+def test_legacy_refresh_hook_preserves_only_a_future_prefetch_time(prefetch_offset):
+    received_at = datetime.now(timezone.utc)
+    prefetch_at = int((received_at + timedelta(seconds=prefetch_offset)).timestamp())
+    expires_at = int((received_at + timedelta(seconds=75)).timestamp())
+
+    class LegacyProvider(IDaaSPamAlibabaCloudCredentialsProvider):
+        def _refresh_credentials(self):
+            return LegacyRefreshResult(
+                value=CredentialModel(access_key_id="subclass-id"),
+                stale_time=expires_at,
+                prefetch_time=prefetch_at,
+            )
+
+    provider = LegacyProvider(
+        developer_api_endpoint="https://pam.example.com",
+        idaas_instance_id="test-instance-id",
+        role_arn="acs:ram::123456:role/test-role",
+        oidc_token_provider=MagicMock(),
+    )
+    result = provider._refresh_credential()
+    if prefetch_offset > 0:
+        assert result.prefetch_time == datetime.fromtimestamp(prefetch_at, timezone.utc)
+    else:
+        assert result.prefetch_time > received_at
+    assert result.expires_at == datetime.fromtimestamp(expires_at, timezone.utc)
+    assert result.prefetch_time < result.stale_time < result.expires_at
+
+
+@pytest.mark.parametrize("calls_super", [False, True])
+def test_legacy_get_new_session_credentials_override(calls_super):
+    value = CredentialModel(access_key_id="legacy-id")
+    stale_at = int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp())
+    legacy = LegacyRefreshResult(value=value, stale_time=stale_at)
+
+    class LegacyProvider(IDaaSPamAlibabaCloudCredentialsProvider):
+        def _get_new_session_credentials(self, client):
+            return legacy
+
+    class LegacyProviderCallingSuper(LegacyProvider):
+        def _refresh_credentials(self):
+            result = super()._refresh_credentials()
+            assert result is legacy
+            return result
+
+    provider_type = LegacyProviderCallingSuper if calls_super else LegacyProvider
+    provider = provider_type(
+        developer_api_endpoint="https://pam.example.com",
+        idaas_instance_id="test-instance-id",
+        role_arn="acs:ram::123456:role/test-role",
+        oidc_token_provider=MagicMock(),
+    )
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient") as transport:
+        assert provider.get_credentials() is value
+        transport.return_value.send.assert_not_called()
+
+
+@pytest.mark.parametrize("with_schedule", [False, True])
+def test_legacy_super_hook_accepts_core_results_without_expiration(with_schedule):
+    value = CredentialModel(access_key_id="subclass-id")
+    now = datetime.now(timezone.utc)
+    stale_time = now + timedelta(minutes=5) if with_schedule else None
+    prefetch_time = now + timedelta(minutes=1) if with_schedule else None
+
+    class Provider(IDaaSPamAlibabaCloudCredentialsProvider):
+        def _get_new_session_credentials(self, client):
+            return RefreshResult(value, stale_time=stale_time, prefetch_time=prefetch_time)
+
+        def _refresh_credentials(self):
+            legacy = super()._refresh_credentials()
+            assert legacy.value() is value
+            assert legacy.stale_time() == (int(stale_time.timestamp()) if with_schedule else INT64_MAX)
+            assert legacy.prefetch_time() == (int(prefetch_time.timestamp()) if with_schedule else INT64_MAX)
+            return legacy
+
+    provider = Provider(
+        developer_api_endpoint="https://pam.example.com",
+        idaas_instance_id="test-instance-id",
+        role_arn="acs:ram::123456:role/test-role",
+        oidc_token_provider=MagicMock(),
+    )
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient") as transport:
+        assert provider.get_credentials() is value
+        transport.return_value.send.assert_not_called()
+
+
+@pytest.mark.parametrize("decimal_wire_value", [False, True])
+def test_envelope_expiry_drives_all_refresh_points(sample_sts_response, decimal_wire_value):
+    provider = _build_provider()
+    now = datetime.now(timezone.utc)
+    earlier = int((now + timedelta(minutes=15)).timestamp())
+    sample_sts_response["cloudAccountRoleAccessCredential"]["accessCredentialExpiresAt"] = float(earlier) if decimal_wire_value else earlier
+    client = MagicMock()
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    result = provider._get_new_session_credentials(client)
+    expected = datetime.fromtimestamp(earlier, timezone.utc)
+    assert result.expires_at == provider.expiration == expected
+    # Both points derive from the envelope even though the vendor timestamp is years away.
+    assert abs(result.prefetch_time - (expected - (expected - now) / 3)) < timedelta(seconds=1)
+    assert abs(result.stale_time - (expected - (expected - now) / 5)) < timedelta(seconds=1)
 
 
 class TestCredentialsProviderInit:
@@ -142,20 +362,19 @@ class TestCredentialsProviderSuccessPath:
 
         result = provider._get_new_session_credentials(mock_client)
 
-        credential = result.value()
+        credential = result.value
         assert credential.access_key_id == SAMPLE_ACCESS_KEY_ID
         assert credential.access_key_secret == SAMPLE_ACCESS_KEY_SECRET
         assert credential.security_token == SAMPLE_SECURITY_TOKEN
 
-    def test_stale_time_matches_expiration_timestamp(self, mock_oidc_token_provider, sample_sts_response):
+    def test_refresh_points_precede_expiration(self, mock_oidc_token_provider, sample_sts_response):
         provider = _build_provider(oidc_token_provider=mock_oidc_token_provider)
         mock_client = MagicMock()
         mock_client.send.return_value = _make_http_response(json.dumps(sample_sts_response))
 
         result = provider._get_new_session_credentials(mock_client)
 
-        expected_timestamp = int(SAMPLE_EXPIRATION_DATETIME.timestamp())
-        assert result.stale_time() == expected_timestamp
+        assert result.prefetch_time < result.stale_time < result.expires_at == SAMPLE_EXPIRATION_DATETIME
 
     def test_oidc_token_is_sent_in_authorization_header(self, mock_oidc_token_provider, sample_sts_response):
         provider = _build_provider(oidc_token_provider=mock_oidc_token_provider)

@@ -32,3 +32,6 @@ OBTAIN_ACCESS_CREDENTIAL_PATH = "/v2/%s/cloudAccountRoles/_/actions/obtainAccess
 
 CLOUD_ACCOUNT_ROLE_EXTERNAL_ID = "cloudAccountRoleExternalId"
 """Query parameter key for the role external ID."""
+
+CLOUD_ACCOUNT_ROLE_DURATION_SECONDS = "durationSeconds"
+"""Query parameter key for the requested STS lifetime in seconds."""

@@ -3,11 +3,19 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
-[![Version](https://img.shields.io/badge/version-0.0.1b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.2b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
 
 简体中文 | [English](README.md)
 
 IDaaS（身份即服务）AKless 适配器的 Python SDK —— 通过 IDaaS PAM（特权访问管理）获取 STS 临时凭证，实现无 AccessKey 访问阿里云服务。
+
+## STS 有效期
+
+请先发布 `cloud-idaas-core 0.0.6b0`，再发布此 adapter。若要在调用线程执行预取，可向 Provider 或工厂传入 `async_credential_update_enabled=False`。
+
+Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_seconds`，范围为 900 到 43200 秒。省略该参数时，请求沿用 PAM 的默认有效期。SDK 按响应中的实际剩余寿命计算刷新点，达到 2/3 后取凭证触发后台预取，达到 4/5 后取凭证同步刷新。
+
+升级前请核对已有有效期配置是否在 SDK 支持范围内，并满足 RAM 角色的最大会话时长。为兼容旧代码，未配置时读取 `duration_seconds` 仍返回 `3600`。创建另一个 Provider 时，省略 Factory 或构造函数的参数即可继续使用 PAM 默认值。
 
 ## 功能特性
 
@@ -20,7 +28,7 @@ IDaaS（身份即服务）AKless 适配器的 Python SDK —— 通过 IDaaS PAM
 
 - Python >= 3.9
 - 依赖：
-  - cloud-idaas-core >= 0.0.5b0
+  - cloud-idaas-core >= 0.0.6b0
   - alibabacloud-credentials >= 1.0.0
   - oss2 >= 2.18.0
   - alibabacloud-oss-v2 >= 1.0.0
@@ -67,7 +75,8 @@ IDaaSCredentialProviderFactory.init()
 
 # 2. 创建阿里云凭证提供器
 credentials_provider = IDaaSPamAklessCredentialFactory.get_alibaba_cloud_credentials_provider(
-    role_arn="acs:ram::123456789:role/your-role-name"
+    role_arn="acs:ram::123456789:role/your-role-name",
+    duration_seconds=1800,
 )
 
 # 3. 获取凭证
@@ -135,7 +144,8 @@ IDaaSCredentialProviderFactory.init()
 
 # 创建 SLS 凭证提供器
 sls_provider = IDaaSPamAklessCredentialFactory.get_sls_credential_provider(
-    role_arn="acs:ram::123456789:role/your-role-name"
+    role_arn="acs:ram::123456789:role/your-role-name",
+    duration_seconds=1800,
 )
 
 # 配合 SLS SDK 使用
@@ -164,7 +174,7 @@ client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_prov
 | developer_api_endpoint | str | 是 | - | PAM Developer API 端点 |
 | idaas_instance_id | str | 是 | - | IDaaS 实例 ID |
 | role_arn | str | 否 | 环境变量 `ALIBABA_CLOUD_ROLE_ARN` | 要扮演的 RAM 角色 ARN |
-| duration_seconds | int | 否 | 3600 | 会话持续时间（秒），最小值 900 |
+| duration_seconds | int | 否 | 省略 | 显式传入 900–43200 秒可指定有效期。省略时兼容属性读作 3600，请求由 PAM 决定有效期。 |
 | connect_timeout | int | 否 | 5000 | 连接超时时间（毫秒） |
 | read_timeout | int | 否 | 10000 | 读取超时时间（毫秒） |
 

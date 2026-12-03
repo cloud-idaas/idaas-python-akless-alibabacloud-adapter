@@ -3,11 +3,19 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
-[![Version](https://img.shields.io/badge/version-0.0.1b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.2b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
 
 [简体中文](README_zh.md) | English
 
 Python SDK for IDaaS (Identity as a Service) AKless Adapter — Enables AK-free authentication for Alibaba Cloud services using IDaaS PAM (Privileged Access Management) to obtain STS temporary credentials.
+
+## STS session duration
+
+Publish `cloud-idaas-core 0.0.6b0` before this adapter. To run prefetch on the calling thread, pass `async_credential_update_enabled=False` to the provider or factory.
+
+The provider constructor and credential factory methods accept the optional keyword `duration_seconds` (900 to 43200). Omitting it leaves the requested duration up to PAM. The provider uses the expiration returned by PAM to start background prefetch at two thirds of the remaining lifetime and synchronous refresh at four fifths.
+
+When upgrading, check existing duration settings against the supported range and your RAM role’s maximum session duration. The `duration_seconds` attribute still reads as `3600` when unset. Omit the factory or constructor argument to preserve the PAM default when creating another provider.
 
 ## Features
 
@@ -20,7 +28,7 @@ Python SDK for IDaaS (Identity as a Service) AKless Adapter — Enables AK-free 
 
 - Python >= 3.9
 - Dependencies:
-  - cloud-idaas-core >= 0.0.5b0
+  - cloud-idaas-core >= 0.0.6b0
   - alibabacloud-credentials >= 1.0.0
   - oss2 >= 2.18.0
   - alibabacloud-oss-v2 >= 1.0.0
@@ -67,7 +75,8 @@ IDaaSCredentialProviderFactory.init()
 
 # 2. Create an Alibaba Cloud credentials provider
 credentials_provider = IDaaSPamAklessCredentialFactory.get_alibaba_cloud_credentials_provider(
-    role_arn="acs:ram::123456789:role/your-role-name"
+    role_arn="acs:ram::123456789:role/your-role-name",
+    duration_seconds=1800,
 )
 
 # 3. Get credentials
@@ -135,7 +144,8 @@ IDaaSCredentialProviderFactory.init()
 
 # Create SLS credentials provider
 sls_provider = IDaaSPamAklessCredentialFactory.get_sls_credential_provider(
-    role_arn="acs:ram::123456789:role/your-role-name"
+    role_arn="acs:ram::123456789:role/your-role-name",
+    duration_seconds=1800,
 )
 
 # Use with SLS SDK
@@ -164,7 +174,7 @@ Core credentials provider that obtains STS temporary credentials from PAM API us
 | developer_api_endpoint | str | Yes | - | PAM Developer API endpoint |
 | idaas_instance_id | str | Yes | - | IDaaS instance ID |
 | role_arn | str | No | Env `ALIBABA_CLOUD_ROLE_ARN` | RAM role ARN to assume |
-| duration_seconds | int | No | 3600 | Session duration in seconds (minimum 900) |
+| duration_seconds | int | No | Omitted | Pass 900–43200 seconds to request a lifetime. The compatibility attribute reads 3600 when omitted. |
 | connect_timeout | int | No | 5000 | Connection timeout in milliseconds |
 | read_timeout | int | No | 10000 | Read timeout in milliseconds |
 

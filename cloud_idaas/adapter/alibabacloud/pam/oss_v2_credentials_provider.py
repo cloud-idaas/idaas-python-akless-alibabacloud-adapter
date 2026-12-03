@@ -29,6 +29,10 @@ class IDaaSPamOSSV2CredentialsProvider(OssV2CredentialsProvider):
     def get_credentials(self) -> OssV2Credentials:
         """Get OSS V2 credentials.
 
+        The expiration is populated when the returned credential carries its
+        own PAM deadline. Legacy credential models without a snapshot deadline
+        continue to get credentials through the underlying provider on each request.
+
         Returns:
             An ``alibabacloud_oss_v2.types.Credentials`` object.
         """
@@ -37,5 +41,5 @@ class IDaaSPamOSSV2CredentialsProvider(OssV2CredentialsProvider):
             access_key_id=credential.access_key_id,
             access_key_secret=credential.access_key_secret,
             security_token=credential.security_token,
-            expiration=self._credentials_provider.expiration,
+            expiration=getattr(credential, "pam_expires_at", None),
         )
