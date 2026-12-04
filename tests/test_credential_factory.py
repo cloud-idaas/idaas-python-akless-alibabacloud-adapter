@@ -107,3 +107,23 @@ class TestCredentialFactory:
         finally:
             for patcher in patches:
                 patcher.stop()
+
+
+def test_general_adapter_imports_without_optional_service_sdks():
+    import subprocess
+    import sys
+
+    script = """
+from importlib.abc import MetaPathFinder
+import sys
+
+class WithoutServiceSDKs(MetaPathFinder):
+    def find_spec(self, fullname, path, target=None):
+        if fullname.split(".")[0] in {"oss2", "alibabacloud_oss_v2", "aliyun"}:
+            raise ModuleNotFoundError(fullname)
+
+sys.meta_path.insert(0, WithoutServiceSDKs())
+from cloud_idaas.adapter.alibabacloud import IDaaSPamAlibabaCloudCredentialsProvider
+from cloud_idaas.adapter.alibabacloud.pam import IDaaSPamAklessCredentialFactory
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, timeout=10)

@@ -1,10 +1,10 @@
 """Tests for IDaaSPamAlibabaCloudCredentialsProvider."""
 
 import json
-from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlsplit
 import os
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from alibabacloud_credentials.models import CredentialModel
@@ -15,7 +15,7 @@ from alibabacloud_credentials.utils.auth_constant import OIDC_ROLE_ARN
 from cloud_idaas.adapter.alibabacloud.pam.credentials_provider import (
     IDaaSPamAlibabaCloudCredentialsProvider,
 )
-from cloud_idaas.core import ConcurrentOperationException, CredentialException
+from cloud_idaas.core import ClientException, ConcurrentOperationException, CredentialException, ServerException
 from cloud_idaas.core.cache import CachedResultSupplier, RefreshResult
 from cloud_idaas.core.cache.stale_value_behavior import StaleValueBehavior
 from cloud_idaas.core.http.http_response import HttpResponse
@@ -88,11 +88,12 @@ def test_invalid_duration(duration):
 
 def test_already_expired_pam_response_is_rejected(sample_sts_response):
     provider = _build_provider()
-    sample_sts_response["cloudAccountRoleAccessCredential"]["alibabaCloudStsToken"]["expiration"] = "2000-01-01T00:00:00Z"
+    credential = sample_sts_response["cloudAccountRoleAccessCredential"]
+    credential["alibabaCloudStsToken"]["expiration"] = "2000-01-01T00:00:00Z"
     client = MagicMock()
     client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
     with pytest.raises(CredentialException, match="expired"):
-        with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient", return_value=client):
+        with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.PamHttpClient", return_value=client):
             provider.get_credentials()
     assert provider.expiration is None
 
@@ -101,7 +102,7 @@ def test_get_credentials_wraps_unexpected_refresh_errors():
     provider = _build_provider()
     client = MagicMock()
     client.send.side_effect = TypeError("test transport failure")
-    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient", return_value=client):
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.PamHttpClient", return_value=client):
         with pytest.raises(CredentialException, match="Unable to obtain"):
             provider.get_credentials()
 
@@ -120,11 +121,11 @@ def test_get_credentials_wraps_concurrent_refresh_timeout():
     supplier._refresh_lock.acquire.return_value = False
 
     with patch.object(provider, "get_cached_result_supplier", return_value=supplier):
-        with pytest.raises(CredentialException, match="Unable to obtain") as error:
+        with pytest.raises(ConcurrentOperationException, match="Credential refresh timed out") as error:
             provider.get_credentials()
 
-    assert isinstance(error.value.cause, ConcurrentOperationException)
-    assert error.value.__cause__ is error.value.cause
+    assert error.value.error_code == "RefreshTimeout"
+    assert error.value.__cause__ is error.value.__context__ is None
 
 
 @pytest.mark.parametrize("seconds", [None, 75, -1])
@@ -143,7 +144,7 @@ def test_get_credentials_uses_legacy_subclass_refresh_hook(seconds):
         oidc_token_provider=MagicMock(),
     )
 
-    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient") as transport:
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.PamHttpClient") as transport:
         if seconds == -1:
             with pytest.raises(CredentialException, match="expired"):
                 provider.get_credentials()
@@ -175,7 +176,7 @@ def test_legacy_refresh_hook_can_call_super(sample_sts_response):
     )
     client = MagicMock()
     client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
-    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient", return_value=client):
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.PamHttpClient", return_value=client):
         assert provider.get_credentials().access_key_id == SAMPLE_ACCESS_KEY_ID
 
 
@@ -231,7 +232,7 @@ def test_legacy_get_new_session_credentials_override(calls_super):
         role_arn="acs:ram::123456:role/test-role",
         oidc_token_provider=MagicMock(),
     )
-    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient") as transport:
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.PamHttpClient") as transport:
         assert provider.get_credentials() is value
         transport.return_value.send.assert_not_called()
 
@@ -260,7 +261,7 @@ def test_legacy_super_hook_accepts_core_results_without_expiration(with_schedule
         role_arn="acs:ram::123456:role/test-role",
         oidc_token_provider=MagicMock(),
     )
-    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.DefaultHttpClient") as transport:
+    with patch("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.PamHttpClient") as transport:
         assert provider.get_credentials() is value
         transport.return_value.send.assert_not_called()
 
@@ -270,7 +271,9 @@ def test_envelope_expiry_drives_all_refresh_points(sample_sts_response, decimal_
     provider = _build_provider()
     now = datetime.now(timezone.utc)
     earlier = int((now + timedelta(minutes=15)).timestamp())
-    sample_sts_response["cloudAccountRoleAccessCredential"]["accessCredentialExpiresAt"] = float(earlier) if decimal_wire_value else earlier
+    sample_sts_response["cloudAccountRoleAccessCredential"]["accessCredentialExpiresAt"] = (
+        float(earlier) if decimal_wire_value else earlier
+    )
     client = MagicMock()
     client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
     result = provider._get_new_session_credentials(client)
@@ -537,3 +540,98 @@ class TestCredentialsProviderProperties:
     def test_close_does_not_raise(self):
         provider = _build_provider()
         provider.close()
+
+
+def test_plain_text_gateway_error_preserves_metadata_without_body(monkeypatch):
+    from cloud_idaas.adapter.alibabacloud.pam._pam_response import PamHttpClient
+
+    provider = _build_provider()
+    client = PamHttpClient()
+    raw_response = MagicMock(
+        status=502,
+        headers={"X-Acs-RequestId": "req-text-failure", "Content-Type": "text/plain; charset=utf-8"},
+        data=b"synthetic opaque response",
+    )
+    monkeypatch.setattr(client._http, "request", MagicMock(return_value=raw_response))
+    monkeypatch.setattr("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.PamHttpClient", lambda **_: client)
+
+    with pytest.raises(ServerException) as caught:
+        provider.get_credentials()
+
+    error = caught.value
+    assert (error.status_code, error.error_code, error.request_id) == (
+        502, "HTTP_502", "req-text-failure",
+    )
+    assert "synthetic opaque response" not in str(error)
+    assert error.cause is error.__cause__ is error.__context__ is None
+
+
+@pytest.mark.parametrize("status,exception_type", [(403, ClientException), (503, ServerException)])
+def test_public_error_preserves_service_diagnostics(status, exception_type, monkeypatch):
+    from cloud_idaas.adapter.alibabacloud.pam._pam_response import PamHttpClient
+
+    provider = _build_provider()
+    client = PamHttpClient()
+    raw_response = MagicMock(
+        status=status, headers={"X-Acs-RequestId": "req-role-failure"},
+        data=json.dumps({
+            "errorCode": "RoleUnavailable",
+            "errorDescription": "Cloud role temporarily unavailable, tmpSecretKey=offline-example",
+        }).encode(),
+    )
+    monkeypatch.setattr(client._http, "request", MagicMock(return_value=raw_response))
+    monkeypatch.setattr("cloud_idaas.adapter.alibabacloud.pam.credentials_provider.PamHttpClient", lambda **_: client)
+    with pytest.raises(exception_type) as caught:
+        provider.get_credentials()
+    error = caught.value
+    assert (error.status_code, error.error_code, error.request_id) == (
+        status, "RoleUnavailable", "req-role-failure",
+    )
+    assert "Cloud role temporarily unavailable" in error.error_message
+    assert "offline-example" not in error.error_message
+    assert error.cause is error.__cause__ is error.__context__ is None
+
+
+def test_invalid_credential_keeps_body_request_id_and_omits_response(sample_sts_response):
+    provider = _build_provider()
+    client = MagicMock()
+    sample_sts_response["requestId"] = "req-invalid-credential"
+    credential = sample_sts_response["cloudAccountRoleAccessCredential"]
+    vendor_sts = next(value for value in credential.values() if isinstance(value, dict))
+    vendor_sts["expiration"] = "invalid"
+    vendor_sts["extra"] = "offline-private-response"
+    client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
+    with pytest.raises(CredentialException) as caught:
+        provider._get_new_session_credentials(client)
+    error = caught.value
+    assert (error.status_code, error.error_code, error.request_id) == (
+        200, "InvalidExpiration", "req-invalid-credential",
+    )
+    assert "offline-private-response" not in str(error)
+
+
+def test_factory_accepts_explicit_config_and_strict_refresh(monkeypatch):
+    from cloud_idaas.adapter.alibabacloud.pam.credential_factory import IDaaSPamAklessCredentialFactory
+    from cloud_idaas.core import IDaaSCredentialProviderFactory
+    from cloud_idaas.core.cache import StaleValueBehavior
+
+    factory_reads = MagicMock(side_effect=AssertionError("unexpected use of global configuration"))
+    for getter in ("get_developer_api_endpoint", "get_idaas_instance_id", "get_idaas_credential_provider"):
+        monkeypatch.setattr(IDaaSCredentialProviderFactory, getter, factory_reads)
+    source = MagicMock()
+    create = IDaaSPamAklessCredentialFactory.get_alibaba_cloud_credentials_provider
+    with pytest.raises(ValueError, match="HTTPS"):
+        create(
+            "role", developer_api_endpoint="http://pam.example.com",
+            idaas_instance_id="test-instance", oidc_token_provider=source,
+        )
+    provider = create(
+        "role", developer_api_endpoint="https://pam.example.com",
+        idaas_instance_id="test-instance", oidc_token_provider=source,
+        stale_value_behavior=StaleValueBehavior.STRICT,
+    )
+    supplier = provider.get_cached_result_supplier()
+    assert supplier._stale_value_behavior is StaleValueBehavior.STRICT
+    assert supplier._share_refresh
+    factory_reads.assert_not_called()
+    source.get_oidc_token.assert_not_called()

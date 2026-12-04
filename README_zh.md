@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
-[![Version](https://img.shields.io/badge/version-0.0.2b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.3b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
 
 简体中文 | [English](README.md)
 
@@ -11,7 +11,7 @@ IDaaS（身份即服务）AKless 适配器的 Python SDK —— 通过 IDaaS PAM
 
 ## STS 有效期
 
-请先发布 `cloud-idaas-core 0.0.6b0`，再发布此 adapter。若要在调用线程执行预取，可向 Provider 或工厂传入 `async_credential_update_enabled=False`。
+此适配器要求 `cloud-idaas-core` 0.0.7b0 或更新版本。若要在调用线程执行预取，可向 Provider 或工厂传入 `async_credential_update_enabled=False`。
 
 Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_seconds`，范围为 900 到 43200 秒。省略该参数时，请求沿用 PAM 的默认有效期。SDK 按响应中的实际剩余寿命计算刷新点，达到 2/3 后取凭证触发后台预取，达到 4/5 后取凭证同步刷新。
 
@@ -28,23 +28,28 @@ Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_
 
 - Python >= 3.9
 - 依赖：
-  - cloud-idaas-core >= 0.0.6b0
+  - cloud-idaas-core >= 0.0.7b0
   - alibabacloud-credentials >= 1.0.0
-  - oss2 >= 2.18.0
-  - alibabacloud-oss-v2 >= 1.0.0
-  - aliyun-log-python-sdk >= 0.9.0
+- 可选的云服务 SDK
+  - oss2 >= 2.18.0 (`oss-v1`)
+  - alibabacloud-oss-v2 >= 1.0.0 (`oss-v2`)
+  - aliyun-log-python-sdk >= 0.9.3 (`sls`)
 
 ## 安装
 
 ```bash
 pip install cloud-idaas-akless-alibabacloud-adapter
+# OSS V1 / OSS V2 / SLS
+pip install "cloud-idaas-akless-alibabacloud-adapter[oss-v1,oss-v2,sls]"
 ```
+
+PAM 异常保留可用的 `error_code`、`request_id` 和 `status_code`，并对消息中的凭据脱敏。可通过 `stale_value_behavior` 设置刷新策略，默认 `LENIENT`，仅在凭据仍有效时允许复用缓存。
 
 ## 前置准备
 
 本 SDK 依赖 [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core/)，使用本适配器前需要先完成 IDaaS Core SDK 的初始化。
 
-1. 安装并配置 `cloud-idaas-core`，详情参见 [cloud-idaas-core README](https://github.com/aliyunidaas-lab/idaas-python-core-sdk/blob/main/README_zh.md)。
+1. 安装并配置 `cloud-idaas-core`，详情参见 [cloud-idaas-core README](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README_zh.md)。
 
 2. 在配置文件中，将 `scope` 设置为 IDaaS PAM 内置 scope：
 
@@ -81,9 +86,6 @@ credentials_provider = IDaaSPamAklessCredentialFactory.get_alibaba_cloud_credent
 
 # 3. 获取凭证
 credentials = credentials_provider.get_credentials()
-print(credentials.access_key_id)
-print(credentials.access_key_secret)
-print(credentials.security_token)
 ```
 
 > **提示**：`role_arn` 参数也可以通过环境变量 `ALIBABA_CLOUD_ROLE_ARN` 进行配置。
@@ -91,6 +93,8 @@ print(credentials.security_token)
 ## 使用示例
 
 ### OSS V1 (oss2)
+
+此示例使用 V4 签名。按 [OSS 官方说明](https://www.alibabacloud.com/help/zh/oss/developer-reference/guidelines-for-upgrading-v1-signatures-to-v4-signatures)，请使用 `oss2>=2.18.4`，并将 `region` 设置为存储桶所在地域。
 
 ```python
 import oss2
@@ -107,7 +111,7 @@ oss_v1_provider = IDaaSPamAklessCredentialFactory.get_oss_v1_credential_provider
 
 # 配合 OSS V1 SDK 使用
 auth = oss2.ProviderAuthV4(oss_v1_provider)
-bucket = oss2.Bucket(auth, "https://oss-cn-hangzhou.aliyuncs.com", "your-bucket-name")
+bucket = oss2.Bucket(auth, "https://oss-cn-hangzhou.aliyuncs.com", "your-bucket-name", region="cn-hangzhou")
 ```
 
 ### OSS V2 (alibabacloud-oss-v2)
@@ -189,6 +193,10 @@ client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_prov
 
 - **邮箱**：cloudidaas@list.alibaba-inc.com
 - **问题反馈**：如有问题或建议，请提交 Issue
+
+## 维护者
+
+GitHub 和 PyPI 的发布步骤见[发布说明](RELEASING.md)。
 
 ## 许可证
 

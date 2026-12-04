@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloud-idaas-akless-alibabacloud-adapter"
-version = "0.0.2b0"
+version = "0.0.3b0"
 description = "Python SDK for IDaaS (Identity as a Service) AKless Adapter - Enables AK-free authentication for Alibaba Cloud services"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -28,15 +28,18 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "cloud-idaas-core>=0.0.6b0",
+    "cloud-idaas-core>=0.0.7b0",
     "alibabacloud-credentials>=1.0.0",
-    "oss2>=2.18.0",
-    "alibabacloud-oss-v2>=1.0.0",
-    "aliyun-log-python-sdk>=0.9.0",
 ]
 
 [project.optional-dependencies]
+oss-v1 = ["oss2>=2.18.0"]
+oss-v2 = ["alibabacloud-oss-v2>=1.0.0"]
+sls = ["aliyun-log-python-sdk>=0.9.3"]
 dev = [
+    "oss2>=2.18.0",
+    "alibabacloud-oss-v2>=1.0.0",
+    "aliyun-log-python-sdk>=0.9.3",
     "pytest>=8.0.0",
     "pytest-cov>=6.0.0",
 ]

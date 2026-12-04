@@ -1,20 +1,7 @@
-# This workflow will upload a Python Package to PyPI when a release is created
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python#publishing-to-package-registries
-
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-
+# Build, verify and publish the distributions when a version tag is pushed.
 name: Upload Python Package
 
 on:
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: Existing version tag to publish
-        required: true
-        type: string
   push:
     tags:
       - 'v*'  # Trigger when pushing tags starting with 'v' (e.g., v0.0.1, v1.0.0)
@@ -23,23 +10,44 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   release-build:
+    needs: test
     runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"  # Use minimum supported version for build
 
-      - name: Build release distributions
+      - name: Validate the tag and build distributions
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          # NOTE: put your own distribution build steps here.
-          python -m pip install build
+          python -m pip install build tomli twine
+          python - <<'PYTHON'
+          import os
+          import tomli
+
+          with open("pyproject.toml", "rb") as config:
+              version = tomli.load(config)["project"]["version"]
+          if os.environ["RELEASE_TAG"] != "v" + version:
+              raise SystemExit(f"Expected the version tag v{version}")
+          PYTHON
           python -m build
+          python -m twine check --strict dist/*
+
+      - name: Verify installation from the wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/sdk-verify"
+          "$RUNNER_TEMP/sdk-verify/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/sdk-verify/bin/python" -m pip check
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/sdk-verify/bin/python" -c "import cloud_idaas.adapter.alibabacloud.pam"
 
       - name: Upload distributions
         uses: actions/upload-artifact@v4
@@ -48,7 +56,7 @@ jobs:
           path: dist/
 
   pypi-publish:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs:
       - release-build
     permissions:

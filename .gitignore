@@ -20,7 +20,6 @@ build/
 .idea/
 *.swp
 *.swo
-.aone_copilot/
 
 # Testing
 .pytest_cache/

@@ -6,11 +6,11 @@ for various Alibaba Cloud services with a single call.
 
 from typing import Optional
 
+from cloud_idaas.adapter.alibabacloud import pam
 from cloud_idaas.adapter.alibabacloud.pam.credentials_provider import IDaaSPamAlibabaCloudCredentialsProvider
-from cloud_idaas.adapter.alibabacloud.pam.oss_v1_credentials_provider import IDaaSPamOSSV1CredentialsProvider
-from cloud_idaas.adapter.alibabacloud.pam.oss_v2_credentials_provider import IDaaSPamOSSV2CredentialsProvider
-from cloud_idaas.adapter.alibabacloud.pam.sls_credentials_provider import IDaaSPamSLSCredentialsProvider
+from cloud_idaas.core.cache import StaleValueBehavior
 from cloud_idaas.core.factory.idaas_credential_provider_factory import IDaaSCredentialProviderFactory
+from cloud_idaas.core.provider.oidc_token_provider import OidcTokenProvider
 
 
 class IDaaSPamAklessCredentialFactory:
@@ -26,6 +26,10 @@ class IDaaSPamAklessCredentialFactory:
     def _create_base_provider(
         role_arn: Optional[str] = None, *, duration_seconds: Optional[int] = None,
         async_credential_update_enabled: bool = True,
+        stale_value_behavior: StaleValueBehavior = StaleValueBehavior.LENIENT,
+        developer_api_endpoint: Optional[str] = None,
+        idaas_instance_id: Optional[str] = None,
+        oidc_token_provider: Optional[OidcTokenProvider] = None,
     ) -> IDaaSPamAlibabaCloudCredentialsProvider:
         """Create the underlying IDaaS PAM credentials provider.
 
@@ -35,13 +39,20 @@ class IDaaSPamAklessCredentialFactory:
         Returns:
             An ``IDaaSPamAlibabaCloudCredentialsProvider`` instance.
         """
+        if developer_api_endpoint is None:
+            developer_api_endpoint = IDaaSCredentialProviderFactory.get_developer_api_endpoint()
+        if idaas_instance_id is None:
+            idaas_instance_id = IDaaSCredentialProviderFactory.get_idaas_instance_id()
+        if oidc_token_provider is None:
+            oidc_token_provider = IDaaSCredentialProviderFactory.get_idaas_credential_provider()
         return IDaaSPamAlibabaCloudCredentialsProvider(
-            oidc_token_provider=IDaaSCredentialProviderFactory.get_idaas_credential_provider(),
-            developer_api_endpoint=IDaaSCredentialProviderFactory.get_developer_api_endpoint(),
-            idaas_instance_id=IDaaSCredentialProviderFactory.get_idaas_instance_id(),
+            oidc_token_provider=oidc_token_provider,
+            developer_api_endpoint=developer_api_endpoint,
+            idaas_instance_id=idaas_instance_id,
             role_arn=role_arn,
             duration_seconds=duration_seconds,
             async_credential_update_enabled=async_credential_update_enabled,
+            stale_value_behavior=stale_value_behavior,
         )
 
     @staticmethod
@@ -50,6 +61,10 @@ class IDaaSPamAklessCredentialFactory:
         *,
         duration_seconds: Optional[int] = None,
         async_credential_update_enabled: bool = True,
+        stale_value_behavior: StaleValueBehavior = StaleValueBehavior.LENIENT,
+        developer_api_endpoint: Optional[str] = None,
+        idaas_instance_id: Optional[str] = None,
+        oidc_token_provider: Optional[OidcTokenProvider] = None,
     ) -> IDaaSPamAlibabaCloudCredentialsProvider:
         """Create an Alibaba Cloud general credentials provider.
 
@@ -61,7 +76,13 @@ class IDaaSPamAklessCredentialFactory:
             An ``IDaaSPamAlibabaCloudCredentialsProvider`` instance.
         """
         return IDaaSPamAklessCredentialFactory._create_base_provider(
-            role_arn, duration_seconds=duration_seconds, async_credential_update_enabled=async_credential_update_enabled,
+            role_arn,
+            duration_seconds=duration_seconds,
+            async_credential_update_enabled=async_credential_update_enabled,
+            stale_value_behavior=stale_value_behavior,
+            developer_api_endpoint=developer_api_endpoint,
+            idaas_instance_id=idaas_instance_id,
+            oidc_token_provider=oidc_token_provider,
         )
 
     @staticmethod
@@ -70,7 +91,11 @@ class IDaaSPamAklessCredentialFactory:
         *,
         duration_seconds: Optional[int] = None,
         async_credential_update_enabled: bool = True,
-    ) -> IDaaSPamOSSV1CredentialsProvider:
+        stale_value_behavior: StaleValueBehavior = StaleValueBehavior.LENIENT,
+        developer_api_endpoint: Optional[str] = None,
+        idaas_instance_id: Optional[str] = None,
+        oidc_token_provider: Optional[OidcTokenProvider] = None,
+    ) -> "pam.IDaaSPamOSSV1CredentialsProvider":
         """Create an OSS V1 credentials provider.
 
         Args:
@@ -81,8 +106,16 @@ class IDaaSPamAklessCredentialFactory:
             An ``IDaaSPamOSSV1CredentialsProvider`` instance.
         """
         base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(
-            role_arn, duration_seconds=duration_seconds, async_credential_update_enabled=async_credential_update_enabled,
+            role_arn,
+            duration_seconds=duration_seconds,
+            async_credential_update_enabled=async_credential_update_enabled,
+            stale_value_behavior=stale_value_behavior,
+            developer_api_endpoint=developer_api_endpoint,
+            idaas_instance_id=idaas_instance_id,
+            oidc_token_provider=oidc_token_provider,
         )
+        from .oss_v1_credentials_provider import IDaaSPamOSSV1CredentialsProvider
+
         return IDaaSPamOSSV1CredentialsProvider(base_provider)
 
     @staticmethod
@@ -91,7 +124,11 @@ class IDaaSPamAklessCredentialFactory:
         *,
         duration_seconds: Optional[int] = None,
         async_credential_update_enabled: bool = True,
-    ) -> IDaaSPamOSSV2CredentialsProvider:
+        stale_value_behavior: StaleValueBehavior = StaleValueBehavior.LENIENT,
+        developer_api_endpoint: Optional[str] = None,
+        idaas_instance_id: Optional[str] = None,
+        oidc_token_provider: Optional[OidcTokenProvider] = None,
+    ) -> "pam.IDaaSPamOSSV2CredentialsProvider":
         """Create an OSS V2 credentials provider.
 
         Args:
@@ -102,8 +139,16 @@ class IDaaSPamAklessCredentialFactory:
             An ``IDaaSPamOSSV2CredentialsProvider`` instance.
         """
         base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(
-            role_arn, duration_seconds=duration_seconds, async_credential_update_enabled=async_credential_update_enabled,
+            role_arn,
+            duration_seconds=duration_seconds,
+            async_credential_update_enabled=async_credential_update_enabled,
+            stale_value_behavior=stale_value_behavior,
+            developer_api_endpoint=developer_api_endpoint,
+            idaas_instance_id=idaas_instance_id,
+            oidc_token_provider=oidc_token_provider,
         )
+        from .oss_v2_credentials_provider import IDaaSPamOSSV2CredentialsProvider
+
         return IDaaSPamOSSV2CredentialsProvider(base_provider)
 
     @staticmethod
@@ -112,7 +157,11 @@ class IDaaSPamAklessCredentialFactory:
         *,
         duration_seconds: Optional[int] = None,
         async_credential_update_enabled: bool = True,
-    ) -> IDaaSPamSLSCredentialsProvider:
+        stale_value_behavior: StaleValueBehavior = StaleValueBehavior.LENIENT,
+        developer_api_endpoint: Optional[str] = None,
+        idaas_instance_id: Optional[str] = None,
+        oidc_token_provider: Optional[OidcTokenProvider] = None,
+    ) -> "pam.IDaaSPamSLSCredentialsProvider":
         """Create an SLS credentials provider.
 
         Args:
@@ -123,6 +172,14 @@ class IDaaSPamAklessCredentialFactory:
             An ``IDaaSPamSLSCredentialsProvider`` instance.
         """
         base_provider = IDaaSPamAklessCredentialFactory._create_base_provider(
-            role_arn, duration_seconds=duration_seconds, async_credential_update_enabled=async_credential_update_enabled,
+            role_arn,
+            duration_seconds=duration_seconds,
+            async_credential_update_enabled=async_credential_update_enabled,
+            stale_value_behavior=stale_value_behavior,
+            developer_api_endpoint=developer_api_endpoint,
+            idaas_instance_id=idaas_instance_id,
+            oidc_token_provider=oidc_token_provider,
         )
+        from .sls_credentials_provider import IDaaSPamSLSCredentialsProvider
+
         return IDaaSPamSLSCredentialsProvider(base_provider)

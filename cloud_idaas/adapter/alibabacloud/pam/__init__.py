@@ -1,10 +1,9 @@
 """IDaaS PAM Alibaba Cloud credentials adapter."""
 
+from importlib import import_module
+
 from cloud_idaas.adapter.alibabacloud.pam.credential_factory import IDaaSPamAklessCredentialFactory
 from cloud_idaas.adapter.alibabacloud.pam.credentials_provider import IDaaSPamAlibabaCloudCredentialsProvider
-from cloud_idaas.adapter.alibabacloud.pam.oss_v1_credentials_provider import IDaaSPamOSSV1CredentialsProvider
-from cloud_idaas.adapter.alibabacloud.pam.oss_v2_credentials_provider import IDaaSPamOSSV2CredentialsProvider
-from cloud_idaas.adapter.alibabacloud.pam.sls_credentials_provider import IDaaSPamSLSCredentialsProvider
 
 __all__ = [
     "IDaaSPamAklessCredentialFactory",
@@ -13,3 +12,18 @@ __all__ = [
     "IDaaSPamOSSV2CredentialsProvider",
     "IDaaSPamSLSCredentialsProvider",
 ]
+
+_OPTIONAL_PROVIDERS = {
+    "IDaaSPamOSSV1CredentialsProvider": "oss_v1_credentials_provider",
+    "IDaaSPamOSSV2CredentialsProvider": "oss_v2_credentials_provider",
+    "IDaaSPamSLSCredentialsProvider": "sls_credentials_provider",
+}
+
+
+def __getattr__(name):
+    module = _OPTIONAL_PROVIDERS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    provider = getattr(import_module(f".{module}", __name__), name)
+    globals()[name] = provider
+    return provider

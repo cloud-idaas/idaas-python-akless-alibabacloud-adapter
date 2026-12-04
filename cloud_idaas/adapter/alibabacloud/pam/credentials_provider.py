@@ -4,21 +4,14 @@ Obtains Alibaba Cloud STS temporary credentials from the PAM Developer API
 using an OIDC Token, with automatic caching and expiration-based refresh.
 """
 
-import json
 import os
 from datetime import datetime, timezone
-from decimal import Decimal
-from typing import Optional, Union
-from urllib.parse import urlparse
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from alibabacloud_credentials.models import CredentialModel
-from alibabacloud_credentials.provider.refreshable import INT64_MAX
-from alibabacloud_credentials.provider.refreshable import RefreshResult as LegacyRefreshResult
-from alibabacloud_credentials.utils.auth_constant import OIDC_ROLE_ARN
 
 from cloud_idaas.adapter.alibabacloud.domain.constants import (
     ALIBABA_CLOUD_STS_TOKEN,
-    CLOUD_ACCOUNT_ROLE_ACCESS_CREDENTIAL,
     CLOUD_ACCOUNT_ROLE_DURATION_SECONDS,
     CLOUD_ACCOUNT_ROLE_EXTERNAL_ID,
     OBTAIN_ACCESS_CREDENTIAL_PATH,
@@ -27,14 +20,18 @@ from cloud_idaas.adapter.alibabacloud.domain.constants import (
     PAM_EXPIRATION,
     PAM_SECURITY_TOKEN,
 )
+from cloud_idaas.adapter.alibabacloud.pam._pam_response import (
+    PamHttpClient,
+    get_cached_credential,
+    https_endpoint,
+    invalid_response,
+    read_sts,
+)
 from cloud_idaas.core import (
-    CacheException,
-    ConcurrentOperationException,
     CredentialException,
     HttpConstants,
 )
-from cloud_idaas.core.cache import RefreshResult
-from cloud_idaas.core.http.default_http_client import DefaultHttpClient
+from cloud_idaas.core.cache import RefreshResult, StaleValueBehavior
 from cloud_idaas.core.http.http_client import HttpClient
 from cloud_idaas.core.http.http_method import HttpMethod
 from cloud_idaas.core.http.http_request import HttpRequest
@@ -43,6 +40,12 @@ from cloud_idaas.core.implementation.authentication.oidc.file_oidc_token_provide
 from cloud_idaas.core.provider.oidc_token_provider import OidcTokenProvider
 from cloud_idaas.core.util.request_util import RequestUtil
 
+if TYPE_CHECKING:
+    from alibabacloud_credentials.provider.refreshable import RefreshResult as LegacyRefreshResult
+else:
+    LegacyRefreshResult = Any
+
+OIDC_ROLE_ARN = "oidc_role_arn"
 _ENVIRONMENT_ROLE_ARN_KEY = "ALIBABA_CLOUD_ROLE_ARN"
 _ENVIRONMENT_OIDC_TOKEN_FILE_KEY = "ALIBABA_CLOUD_OIDC_TOKEN_FILE"
 
@@ -98,6 +101,7 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         connect_timeout: Optional[int] = None,
         read_timeout: Optional[int] = None,
         async_credential_update_enabled: bool = True,
+        stale_value_behavior: StaleValueBehavior = StaleValueBehavior.LENIENT,
     ) -> None:
         self._duration_seconds: Optional[int] = None
         if duration_seconds is not None:
@@ -116,17 +120,22 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         self.connect_timeout: int = connect_timeout if connect_timeout is not None else 5000
         self.read_timeout: int = read_timeout if read_timeout is not None else 10000
 
-        if not idaas_instance_id:
+        if not isinstance(idaas_instance_id, str) or not idaas_instance_id.strip():
             raise ValueError("idaas Instance Id cannot be empty.")
         self.idaas_instance_id: str = idaas_instance_id
 
+        https_endpoint(developer_api_endpoint)
         self.developer_api_endpoint: str = developer_api_endpoint
         self.developer_api_path: str = OBTAIN_ACCESS_CREDENTIAL_PATH % self.idaas_instance_id
 
         self._oidc_token: Optional[str] = None
         self._expiration: Optional[datetime] = None
 
-        super().__init__(async_credential_update_enabled=async_credential_update_enabled)
+        super().__init__(
+            async_credential_update_enabled=async_credential_update_enabled,
+            stale_value_behavior=stale_value_behavior,
+            share_refresh=True,
+        )
 
     @property
     def duration_seconds(self) -> int:
@@ -175,12 +184,7 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         Raises:
             CredentialException: If credential retrieval fails.
         """
-        try:
-            return self.get_cached_result_supplier().get()
-        except (CacheException, ConcurrentOperationException) as exc:
-            if isinstance(exc.cause, CredentialException):
-                raise exc.cause from exc
-            raise CredentialException(error_message="Unable to obtain a valid STS credential", cause=exc.cause or exc) from exc
+        return get_cached_credential(self.get_cached_result_supplier())
 
     def _refresh_credential(self) -> RefreshResult[CredentialModel]:
         if type(self)._refresh_credentials is IDaaSPamAlibabaCloudCredentialsProvider._refresh_credentials:
@@ -190,6 +194,10 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
 
         if isinstance(refreshed, RefreshResult):
             return refreshed
+
+        # Import the vendor provider only when adapting an existing refresh hook.
+        from alibabacloud_credentials.provider.refreshable import INT64_MAX
+
         credential = refreshed.value()
         stale_at = refreshed.stale_time()
         prefetch_at = refreshed.prefetch_time()
@@ -213,8 +221,11 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
             return RefreshResult(credential, result.stale_time, prefetch_time, expires_at=expires_at)
         return result
 
-    def _refresh_credentials(self) -> LegacyRefreshResult[CredentialModel]:
+    def _refresh_credentials(self) -> "LegacyRefreshResult":
         """Preserve the refresh hook and result type used by existing subclasses."""
+        from alibabacloud_credentials.provider.refreshable import INT64_MAX
+        from alibabacloud_credentials.provider.refreshable import RefreshResult as LegacyRefreshResult
+
         result = self._refresh_from_pam()
         if isinstance(result, LegacyRefreshResult):
             return result
@@ -226,7 +237,7 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
             prefetch_time=INT64_MAX if prefetch_time is None else int(prefetch_time.timestamp()),
         )
 
-    def _refresh_from_pam(self) -> Union[RefreshResult[CredentialModel], LegacyRefreshResult[CredentialModel]]:
+    def _refresh_from_pam(self) -> "Union[RefreshResult[CredentialModel], LegacyRefreshResult]":
         """Refresh credentials.
 
         Sends an HTTP request to the PAM Developer API to obtain new STS
@@ -238,7 +249,7 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         Raises:
             CredentialException: If the request or response parsing fails.
         """
-        client = DefaultHttpClient(
+        client = PamHttpClient(
             connect_timeout=self.connect_timeout,
             read_timeout=self.read_timeout,
         )
@@ -256,17 +267,17 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         Raises:
             CredentialException: If the request or response parsing fails.
         """
+        endpoint = https_endpoint(self.developer_api_endpoint)
         token = self.oidc_token_provider.get_oidc_token()
+        if not isinstance(token, str) or not token.strip() or not token.isprintable():
+            raise CredentialException("InvalidTokenResponse", "Credential provider did not return a valid Bearer token")
         self._oidc_token = token
 
         queries = {CLOUD_ACCOUNT_ROLE_EXTERNAL_ID: self.role_arn}
         if self._duration_seconds is not None:
             queries[CLOUD_ACCOUNT_ROLE_DURATION_SECONDS] = str(self._duration_seconds)
 
-        parsed = urlparse(self.developer_api_endpoint)
-        protocol = parsed.scheme or "https"
-        endpoint = parsed.netloc or self.developer_api_endpoint
-        url = RequestUtil.compose_url(endpoint, self.developer_api_path, queries, protocol)
+        url = RequestUtil.compose_url(endpoint, self.developer_api_path, queries, "https")
 
         headers = {
             HttpConstants.AUTHORIZATION_HEADER: [f"{HttpConstants.BEARER}{HttpConstants.SPACE}{token}"],
@@ -274,33 +285,17 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
 
         http_request = HttpRequest.builder().http_method(HttpMethod.GET).url(url).headers(headers).build()
 
-        http_response = client.send(http_request)
-        response_body = http_response.body
-
+        response = client.send(http_request)
+        data, access_credential, sts_token = read_sts(
+            response, token, ALIBABA_CLOUD_STS_TOKEN,
+            (PAM_ACCESS_KEY_ID, PAM_ACCESS_KEY_SECRET, PAM_SECURITY_TOKEN, PAM_EXPIRATION),
+        )
         try:
-            response_map = json.loads(response_body, parse_float=Decimal)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise CredentialException(
-                error_message=f"Error retrieving credentials from PAM result: {response_body}."
-            ) from exc
-
-        if not response_map or CLOUD_ACCOUNT_ROLE_ACCESS_CREDENTIAL not in response_map:
-            raise CredentialException(error_message=f"Error retrieving credentials from PAM result: {response_body}.")
-
-        access_credential = response_map[CLOUD_ACCOUNT_ROLE_ACCESS_CREDENTIAL]
-        if not access_credential or ALIBABA_CLOUD_STS_TOKEN not in access_credential:
-            raise CredentialException(error_message=f"Error retrieving credentials from PAM result: {response_body}.")
-
-        sts_token = access_credential[ALIBABA_CLOUD_STS_TOKEN]
-        if (
-            PAM_ACCESS_KEY_ID not in sts_token
-            or PAM_ACCESS_KEY_SECRET not in sts_token
-            or PAM_SECURITY_TOKEN not in sts_token
-        ):
-            raise CredentialException(error_message=f"Error retrieving credentials from PAM result: {response_body}.")
-
-        expiration_str = sts_token.get(PAM_EXPIRATION, "")
-        expiration_datetime = RequestUtil.get_pam_sts_expiration(expiration_str, access_credential)
+            expiration_datetime = RequestUtil.get_pam_sts_expiration(sts_token[PAM_EXPIRATION], access_credential)
+        except (CredentialException, TypeError, ValueError, OverflowError):
+            expiration_datetime = None
+        if expiration_datetime is None:
+            raise invalid_response(response, "Invalid STS expiration", token, data, code="InvalidExpiration")
 
         credential = _PamCredentialModel(
             expiration_datetime,
@@ -313,7 +308,9 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
 
         now = datetime.now(timezone.utc)
         if expiration_datetime <= now:
-            raise CredentialException(error_message="PAM returned an expired credential")
+            raise invalid_response(
+                response, "PAM returned an expired credential", token, data, code="ExpiredCredential",
+            )
         result = RefreshResult.from_expiration(credential, now, expiration_datetime)
         self._expiration = expiration_datetime
         return result

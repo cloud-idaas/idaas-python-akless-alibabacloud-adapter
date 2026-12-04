@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
-[![Version](https://img.shields.io/badge/version-0.0.2b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.3b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
 
 [简体中文](README_zh.md) | English
 
@@ -11,7 +11,7 @@ Python SDK for IDaaS (Identity as a Service) AKless Adapter — Enables AK-free 
 
 ## STS session duration
 
-Publish `cloud-idaas-core 0.0.6b0` before this adapter. To run prefetch on the calling thread, pass `async_credential_update_enabled=False` to the provider or factory.
+This adapter requires `cloud-idaas-core` 0.0.7b0 or later. To run prefetch on the calling thread, pass `async_credential_update_enabled=False` to the provider or factory.
 
 The provider constructor and credential factory methods accept the optional keyword `duration_seconds` (900 to 43200). Omitting it leaves the requested duration up to PAM. The provider uses the expiration returned by PAM to start background prefetch at two thirds of the remaining lifetime and synchronous refresh at four fifths.
 
@@ -28,23 +28,28 @@ When upgrading, check existing duration settings against the supported range and
 
 - Python >= 3.9
 - Dependencies:
-  - cloud-idaas-core >= 0.0.6b0
+  - cloud-idaas-core >= 0.0.7b0
   - alibabacloud-credentials >= 1.0.0
-  - oss2 >= 2.18.0
-  - alibabacloud-oss-v2 >= 1.0.0
-  - aliyun-log-python-sdk >= 0.9.0
+- Optional cloud SDKs
+  - oss2 >= 2.18.0 (`oss-v1`)
+  - alibabacloud-oss-v2 >= 1.0.0 (`oss-v2`)
+  - aliyun-log-python-sdk >= 0.9.3 (`sls`)
 
 ## Installation
 
 ```bash
 pip install cloud-idaas-akless-alibabacloud-adapter
+# OSS V1 / OSS V2 / SLS
+pip install "cloud-idaas-akless-alibabacloud-adapter[oss-v1,oss-v2,sls]"
 ```
+
+PAM failures expose `error_code`, `request_id` and `status_code` when available. Credential values are redacted from the diagnostic message. Use `stale_value_behavior` to select the refresh policy. `LENIENT` is the default; it can reuse a cached credential only before its expiration.
 
 ## Prerequisites
 
 This SDK depends on [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core/). You need to complete the IDaaS Core SDK initialization before using this adapter.
 
-1. Install and configure `cloud-idaas-core`, refer to [cloud-idaas-core README](https://github.com/aliyunidaas-lab/idaas-python-core-sdk/blob/main/README.md) for details.
+1. Install and configure `cloud-idaas-core`, refer to [cloud-idaas-core README](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md) for details.
 
 2. In the configuration file, set the `scope` to the IDaaS built-in scope for PAM:
 
@@ -81,9 +86,6 @@ credentials_provider = IDaaSPamAklessCredentialFactory.get_alibaba_cloud_credent
 
 # 3. Get credentials
 credentials = credentials_provider.get_credentials()
-print(credentials.access_key_id)
-print(credentials.access_key_secret)
-print(credentials.security_token)
 ```
 
 > **Note**: The `role_arn` parameter can also be configured via the environment variable `ALIBABA_CLOUD_ROLE_ARN`.
@@ -91,6 +93,8 @@ print(credentials.security_token)
 ## Usage Examples
 
 ### OSS V1 (oss2)
+
+This example uses V4 signing. Use `oss2>=2.18.4` and set `region` to the bucket's region. See the [OSS V4 guide](https://www.alibabacloud.com/help/en/oss/developer-reference/guidelines-for-upgrading-v1-signatures-to-v4-signatures).
 
 ```python
 import oss2
@@ -107,7 +111,7 @@ oss_v1_provider = IDaaSPamAklessCredentialFactory.get_oss_v1_credential_provider
 
 # Use with OSS V1 SDK
 auth = oss2.ProviderAuthV4(oss_v1_provider)
-bucket = oss2.Bucket(auth, "https://oss-cn-hangzhou.aliyuncs.com", "your-bucket-name")
+bucket = oss2.Bucket(auth, "https://oss-cn-hangzhou.aliyuncs.com", "your-bucket-name", region="cn-hangzhou")
 ```
 
 ### OSS V2 (alibabacloud-oss-v2)
@@ -189,6 +193,10 @@ Core credentials provider that obtains STS temporary credentials from PAM API us
 
 - **Email**: cloudidaas@list.alibaba-inc.com
 - **Issues**: Please submit an Issue for questions or suggestions
+
+## Maintainers
+
+See [Releasing](RELEASING.md) for the GitHub and PyPI release steps.
 
 ## License
 
