@@ -14,6 +14,7 @@ from cloud_idaas.core import (
     HttpException,
     ServerException,
 )
+from cloud_idaas.core.http._diagnostics import copy_http_error
 from cloud_idaas.core.http.default_http_client import DefaultHttpClient
 from cloud_idaas.core.http.http_response import HttpResponse
 from cloud_idaas.core.util import sanitize_diagnostic
@@ -38,9 +39,15 @@ def https_endpoint(endpoint):
     try:
         parsed = urlsplit(endpoint if "://" in endpoint else "https://" + endpoint)
         _ = parsed.port
-        if (parsed.scheme == "https" and parsed.hostname and parsed.username is None
-                and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
-                and not any(char.isspace() for char in endpoint)):
+        if (
+            parsed.scheme == "https"
+            and parsed.hostname
+            and parsed.username is None
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+            and not any(char.isspace() for char in endpoint)
+        ):
             return parsed.netloc
     except ValueError:
         pass
@@ -59,18 +66,30 @@ def _fields(response, data, secrets):
     raw_headers = getattr(response, "headers", None)
     headers = {name.lower(): value for name, value in raw_headers.items()} if isinstance(raw_headers, Mapping) else {}
     code = _identifier(data.get("error") or data.get("Code") or data.get("code") or data.get("errorCode"), secrets)
-    request_id = next((safe for value in (
-        data.get("request_id"), data.get("requestId"), data.get("RequestId"), data.get("requestid"),
-        data.get("RequestID"),
-        headers.get("x-acs-request-id"), headers.get("x-acs-requestid"),
-        headers.get("x-request-id"), headers.get("request-id"),
-    ) if (safe := _identifier(value, secrets)) is not None), None)
+    request_id = next(
+        (
+            safe
+            for value in (
+                data.get("request_id"),
+                data.get("requestId"),
+                data.get("RequestId"),
+                data.get("requestid"),
+                data.get("RequestID"),
+                headers.get("x-acs-request-id"),
+                headers.get("x-acs-requestid"),
+                headers.get("x-request-id"),
+                headers.get("request-id"),
+            )
+            if (safe := _identifier(value, secrets)) is not None
+        ),
+        None,
+    )
     return code, request_id
 
 
-def invalid_response(response, message, token, data=None, *, code="InvalidCredentialResponse"):
+def invalid_response(response, message, token, data=None, *, code=None):
     error_code, request_id = _fields(response, data, (token,))
-    failure = CredentialException(error_code or code, message, request_id=request_id)
+    failure = CredentialException(code or error_code or "InvalidCredentialResponse", message, request_id=request_id)
     failure.status_code = response.status_code
     return failure
 
@@ -87,14 +106,16 @@ def _response_failure(response, data, secrets):
     code, request_id = _fields(response, data, secrets)
     fields = data if isinstance(data, dict) else {}
     detail = (
-        fields.get("error_description") or fields.get("Message") or fields.get("message")
+        fields.get("error_description")
+        or fields.get("Message")
+        or fields.get("message")
         or fields.get("errorDescription")
     )
     message = safe_message(detail, secrets)
     message = message.strip()[:1024] if message and message.strip() else "PAM role credential request failed"
     if type(status) is int and 400 <= status < 600:
         exception = ClientException if status < 500 else ServerException
-        return exception(code or f"HTTP_{status}", message, request_id, status)
+        return exception(code or str(status), message, request_id, status)
     failure = CredentialException(code or "InvalidCredentialResponse", message, request_id=request_id)
     failure.status_code = status
     return failure
@@ -122,35 +143,80 @@ def read_sts(response, token, vendor_key, required_fields):
     return data, credential, sts
 
 
-def get_cached_credential(cache):
+def _status_code(error):
+    status = getattr(error, "status_code", None)
+    return status if type(status) is int and 100 <= status <= 599 else None
+
+
+def _copy_refresh_failure(error, secrets, depth=0):
+    if depth >= 3:
+        return None
+    if isinstance(error, ConcurrentOperationException):
+        return ConcurrentOperationException(
+            _identifier(error.error_code, secrets) or "RefreshTimeout",
+            safe_message(error.error_message, secrets) or "Refresh timed out",
+        )
+    if isinstance(error, (ClientException, ServerException)):
+        safe = copy_http_error(error, secrets)
+        category = ServerException if isinstance(error, ServerException) else ClientException
+        return category(
+            _identifier(safe.error_code, secrets) or "PamRequestFailed",
+            safe_message(safe.error_message, secrets) or "PAM request failed",
+            _identifier(safe.request_id, secrets),
+            _status_code(safe),
+        )
+    if isinstance(error, CredentialException):
+        cause = _copy_refresh_failure(error.cause, secrets, depth + 1)
+        detail = None if error.error_code == "CredentialSourceFailed" else safe_message(error.error_message, secrets)
+        failure = CredentialException(
+            _identifier(error.error_code, secrets) or "CredentialRefreshFailed",
+            detail or "Unable to obtain PAM role credentials",
+            cause=cause,
+            request_id=_identifier(error.request_id, secrets) or getattr(cause, "request_id", None),
+        )
+        failure.status_code = _status_code(error) or _status_code(cause)
+        failure.__cause__ = cause
+        return failure
+    if isinstance(error, HttpException):
+        cause = _copy_refresh_failure(error.cause, secrets, depth + 1)
+        failure = HttpException(safe_message(error.message, secrets) or "PAM transport failed", cause)
+        failure.__cause__ = cause
+        return failure
+    return None
+
+
+def get_cached_credential(cache, read_token):
+    previous_token = read_token()
     try:
         return cache.get()
     except CacheException as error:
+        # Refresh can replace the token while the cache is fetching the new credentials.
+        secrets = tuple(token for token in (previous_token, read_token()) if isinstance(token, str) and token)
         cause = error.cause
         for _ in range(4):
             if not isinstance(cause, CacheException) or cause.cause is None:
                 break
             cause = cause.cause
-        if isinstance(cause, ConcurrentOperationException):
-            failure = ConcurrentOperationException(cause.error_code, cause.error_message)
-        elif isinstance(cause, (ClientException, ServerException)):
-            category = ServerException if isinstance(cause, ServerException) else ClientException
-            failure = category(
-                cause.error_code or "PamRequestFailed", safe_message(cause.error_message) or "PAM request failed",
-                cause.request_id, cause.status_code,
-            )
-        elif isinstance(cause, CredentialException):
+        cause = _copy_refresh_failure(cause, secrets)
+        upstream_expired = isinstance(cause, CredentialException) and cause.error_code == "ExpiredCredential"
+        cached_expired = getattr(error, "cached_credential_expired", False)
+        if error.error_code == "ExpiredCredential" and (cached_expired or not upstream_expired):
             failure = CredentialException(
-                cause.error_code or "CredentialRefreshFailed",
-                safe_message(cause.error_message) or "Unable to obtain PAM role credentials",
-                request_id=cause.request_id,
+                "ExpiredCredential",
+                "Cached credential has expired",
+                cause=cause,
+                request_id=getattr(cause, "request_id", None) or _identifier(error.request_id, secrets),
             )
-            failure.status_code = getattr(cause, "status_code", None)
+            failure.status_code = _status_code(cause) or _status_code(error)
         elif isinstance(cause, HttpException):
-            failure = CredentialException("PamTransportError", safe_message(cause.message) or "PAM transport failed")
+            failure = CredentialException("PamTransportError", cause.message, cause=cause)
+        elif cause is not None:
+            failure = cause
         else:
             failure = CredentialException(
-                error.error_code or "CredentialRefreshFailed",
-                error.error_message or "Unable to obtain PAM role credentials",
+                _identifier(error.error_code, secrets) or "CredentialRefreshFailed",
+                safe_message(error.error_message, secrets) or "Unable to obtain PAM role credentials",
+                request_id=_identifier(error.request_id, secrets),
             )
-    raise failure
+            failure.status_code = _status_code(error)
+    raise failure from failure.cause

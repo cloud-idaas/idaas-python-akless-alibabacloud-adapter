@@ -1,0 +1,8 @@
+include README.md LICENSE pyproject.toml
+recursive-include cloud_idaas *.py
+prune openspec
+prune tests
+prune samples
+prune .github
+exclude AGENTS.md CHANGELOG.md uv.lock
+global-exclude __pycache__ *.py[cod] .DS_Store
