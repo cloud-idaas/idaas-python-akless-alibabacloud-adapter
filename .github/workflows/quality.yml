@@ -1,0 +1,43 @@
+name: Quality
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.9', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install '.[dev]' build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - name: Install and test wheel outside source directory
+        run: |
+          python -m pip install --force-reinstall dist/*.whl
+          cd "$(mktemp -d)"
+          python -m pytest "$GITHUB_WORKSPACE/tests" --cov=cloud_idaas.adapter.alibabacloud --cov-branch --cov-report=term-missing --cov-report=json --cov-fail-under=80
+          python -c 'import json; t=json.load(open("coverage.json"))["totals"]; assert not t["num_branches"] or t["covered_branches"] / t["num_branches"] >= .70'
+      - name: Verify distribution contents
+        run: |
+          python - <<'PY'
+          import pathlib, tarfile, zipfile
+          for path in pathlib.Path('dist').iterdir():
+              if path.suffix == '.whl':
+                  names = zipfile.ZipFile(path).namelist()
+                  assert any(n.endswith('credentials_provider.py') for n in names)
+              else:
+                  names = tarfile.open(path).getnames()
+              assert not any(set(n.split('/')) & {'openspec', 'tests', 'samples', '.github', 'AGENTS.md'} for n in names)
+          PY

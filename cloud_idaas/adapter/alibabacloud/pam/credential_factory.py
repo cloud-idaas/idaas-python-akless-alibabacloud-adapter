@@ -9,7 +9,10 @@ from typing import Optional
 from cloud_idaas.adapter.alibabacloud import pam
 from cloud_idaas.adapter.alibabacloud.pam.credentials_provider import IDaaSPamAlibabaCloudCredentialsProvider
 from cloud_idaas.core.cache import StaleValueBehavior
+from cloud_idaas.core.constants import ErrorCode
+from cloud_idaas.core.exceptions import ConfigException
 from cloud_idaas.core.factory.idaas_credential_provider_factory import IDaaSCredentialProviderFactory
+from cloud_idaas.core.http.default_http_client import HttpClientFactory
 from cloud_idaas.core.provider.oidc_token_provider import OidcTokenProvider
 
 
@@ -20,11 +23,17 @@ class IDaaSPamAklessCredentialFactory:
     OIDC Token Provider, Developer API Endpoint, and IDaaS Instance ID from
     ``IDaaSCredentialProviderFactory``, enabling one-line creation of
     credentials providers for various Alibaba Cloud services.
+
+    PAM requests inherit the Core HTTP timeouts even when all three values are
+    supplied explicitly. With all three supplied and Core uninitialized, PAM
+    uses the default connection and read timeouts (5000 and 10000 milliseconds).
     """
 
     @staticmethod
     def _create_base_provider(
-        role_arn: Optional[str] = None, *, duration_seconds: Optional[int] = None,
+        role_arn: Optional[str] = None,
+        *,
+        duration_seconds: Optional[int] = None,
         async_credential_update_enabled: bool = True,
         stale_value_behavior: StaleValueBehavior = StaleValueBehavior.LENIENT,
         developer_api_endpoint: Optional[str] = None,
@@ -39,6 +48,14 @@ class IDaaSPamAklessCredentialFactory:
         Returns:
             An ``IDaaSPamAlibabaCloudCredentialsProvider`` instance.
         """
+        try:
+            http_config = IDaaSCredentialProviderFactory.get_http_config()
+        except ConfigException as error:
+            if error.error_code != ErrorCode.IDAAS_CREDENTIAL_PROVIDER_FACTORY_NOT_INIT or any(
+                value is None for value in (developer_api_endpoint, idaas_instance_id, oidc_token_provider)
+            ):
+                raise
+            http_config = None
         if developer_api_endpoint is None:
             developer_api_endpoint = IDaaSCredentialProviderFactory.get_developer_api_endpoint()
         if idaas_instance_id is None:
@@ -50,6 +67,9 @@ class IDaaSPamAklessCredentialFactory:
             developer_api_endpoint=developer_api_endpoint,
             idaas_instance_id=idaas_instance_id,
             role_arn=role_arn,
+            connect_timeout=http_config.connect_timeout if http_config is not None else None,
+            read_timeout=http_config.read_timeout if http_config is not None else None,
+            proxy_configuration=HttpClientFactory.get_proxy_configuration(),
             duration_seconds=duration_seconds,
             async_credential_update_enabled=async_credential_update_enabled,
             stale_value_behavior=stale_value_behavior,

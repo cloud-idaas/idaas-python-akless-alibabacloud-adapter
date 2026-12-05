@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
-[![Version](https://img.shields.io/badge/version-0.0.3b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.4b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
 
 简体中文 | [English](README.md)
 
@@ -11,7 +11,7 @@ IDaaS（身份即服务）AKless 适配器的 Python SDK —— 通过 IDaaS PAM
 
 ## STS 有效期
 
-此适配器要求 `cloud-idaas-core` 0.0.7b0 或更新版本。若要在调用线程执行预取，可向 Provider 或工厂传入 `async_credential_update_enabled=False`。
+若要在调用线程执行预取，可向 Provider 或工厂传入 `async_credential_update_enabled=False`。
 
 Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_seconds`，范围为 900 到 43200 秒。省略该参数时，请求沿用 PAM 的默认有效期。SDK 按响应中的实际剩余寿命计算刷新点，达到 2/3 后取凭证触发后台预取，达到 4/5 后取凭证同步刷新。
 
@@ -28,7 +28,7 @@ Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_
 
 - Python >= 3.9
 - 依赖：
-  - cloud-idaas-core >= 0.0.7b0
+  - cloud-idaas-core >= 0.0.8b0
   - alibabacloud-credentials >= 1.0.0
 - 可选的云服务 SDK
   - oss2 >= 2.18.0 (`oss-v1`)
@@ -66,6 +66,26 @@ PAM 异常保留可用的 `error_code`、`request_id` 和 `status_code`，并对
 
    IDaaSCredentialProviderFactory.init()
    ```
+
+### HTTPS 代理
+
+使用 `IDaaSPamAklessCredentialFactory` 时，在 Core 配置一次即可。IDaaS 获取 Token 和 PAM 换取 STS 临时凭证这两步共用 Core 初始化时选定的代理配置。
+
+- **配置文件优先。** 在 Core 的 `httpConfiguration` 中设置 `"useHttpsProxy": true` 和 `"httpsProxy": "http://proxy.example.com:3128"`。
+- **环境变量兜底。** 当文件中的 `useHttpsProxy` 为 `false` 或省略时，可在 SDK 初始化前设置 `IDAAS_USE_HTTPS_PROXY=true` 和 `HTTPS_PROXY=http://proxy.example.com:3128`。每个变量优先使用大写名称，缺少时使用对应的小写名称并记录告警。
+- **默认直连。** 文件和环境变量均未启用代理时，两步都走直连。选中的配置缺少代理地址时也走直连。
+
+要由环境变量控制代理开关，请省略旧版 `useEnvProxy`。
+
+`http://proxy.example.com:3128` 可用于 Squid 等 HTTP CONNECT 代理，两步的服务端请求仍使用 HTTPS。通过 `ossfs2` 的 `credential_process` 调用 Python 凭据程序时，使用环境变量方式需将变量传入凭据子进程。OSS、SLS 等业务请求的代理由发出请求的客户端配置。
+
+### TLS 与 User-Agent
+
+适配器向 PAM 换取 STS 凭证时始终校验 PAM 服务端的 TLS 证书。即使在受控的 `CLIENT` 测试中将 Core 的 `unsafeIgnoreSslCert` 设为 `true`，PAM 请求也会校验证书。
+
+PAM 请求的默认 `User-Agent` 包含 `idaas-python-akless-alibabacloud-adapter/<已安装版本>`。显式配置 `httpConfiguration.userAgent` 时，使用配置值作为完整请求头。
+
+同一凭证 Provider 的多次 STS 刷新会复用 PAM HTTP 客户端。使用完毕后，请调用凭证 Provider 的 `close()`。OSS V1、OSS V2 和 SLS 包装类会将 `close()` 传给底层 PAM Provider，Core 共享客户端仍可继续获取 Token。
 
 ## 快速开始
 

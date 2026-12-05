@@ -25,6 +25,10 @@ class IDaaSPamSLSCredentialsProvider(SlsCredentialsProvider):
     def __init__(self, credentials_provider: IDaaSPamAlibabaCloudCredentialsProvider) -> None:
         self._credentials_provider = credentials_provider
 
+    def close(self) -> None:
+        """Close the underlying IDaaS PAM credentials provider."""
+        self._credentials_provider.close()
+
     def get_credentials(self) -> SlsCredentials:
         """Get SLS credentials.
 

@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
-[![Version](https://img.shields.io/badge/version-0.0.3b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.4b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
 
 [简体中文](README_zh.md) | English
 
@@ -11,7 +11,7 @@ Python SDK for IDaaS (Identity as a Service) AKless Adapter — Enables AK-free 
 
 ## STS session duration
 
-This adapter requires `cloud-idaas-core` 0.0.7b0 or later. To run prefetch on the calling thread, pass `async_credential_update_enabled=False` to the provider or factory.
+To run prefetch on the calling thread, pass `async_credential_update_enabled=False` to the provider or factory.
 
 The provider constructor and credential factory methods accept the optional keyword `duration_seconds` (900 to 43200). Omitting it leaves the requested duration up to PAM. The provider uses the expiration returned by PAM to start background prefetch at two thirds of the remaining lifetime and synchronous refresh at four fifths.
 
@@ -28,7 +28,7 @@ When upgrading, check existing duration settings against the supported range and
 
 - Python >= 3.9
 - Dependencies:
-  - cloud-idaas-core >= 0.0.7b0
+  - cloud-idaas-core >= 0.0.8b0
   - alibabacloud-credentials >= 1.0.0
 - Optional cloud SDKs
   - oss2 >= 2.18.0 (`oss-v1`)
@@ -66,6 +66,26 @@ This SDK depends on [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core
 
    IDaaSCredentialProviderFactory.init()
    ```
+
+### HTTPS proxy
+
+With `IDaaSPamAklessCredentialFactory`, configure the proxy once in Core. Both the IDaaS Token request and the PAM request for STS credentials use the proxy settings selected when Core initializes.
+
+- **Configuration file first.** In Core's `httpConfiguration`, set `"useHttpsProxy": true` and `"httpsProxy": "http://proxy.example.com:3128"`.
+- **Environment variables as a fallback.** If the file sets `useHttpsProxy` to `false` or omits it, you can enable the proxy by setting `IDAAS_USE_HTTPS_PROXY=true` and `HTTPS_PROXY=http://proxy.example.com:3128` before SDK initialization. Core prefers each uppercase name and logs a warning when it falls back to the lowercase name.
+- **Direct connections by default.** Both requests connect directly when neither the file nor the environment enables the proxy, or when the selected configuration has no proxy address.
+
+Omit the legacy `useEnvProxy` switch to let the environment control whether the proxy is enabled.
+
+Use `http://proxy.example.com:3128` for an HTTP CONNECT proxy such as Squid. The service requests still use HTTPS. When `ossfs2` invokes a Python credential helper through `credential_process`, pass any proxy environment variables to that child process. Configure proxy settings for OSS, SLS and other service requests in the clients that send them.
+
+### TLS and User-Agent
+
+The Adapter always verifies the PAM server's TLS certificate when requesting STS credentials, including when Core's `unsafeIgnoreSslCert` is `true` for a controlled `CLIENT` test.
+
+The default PAM request `User-Agent` includes `idaas-python-akless-alibabacloud-adapter/<installed-version>`. An explicit `httpConfiguration.userAgent` supplies the entire header.
+
+Each credentials provider reuses its PAM HTTP client across STS refreshes. Call `close()` on the credentials provider when you are done with it. The OSS V1, OSS V2, and SLS wrappers forward `close()` to their PAM provider. The shared Core client remains available for Token requests.
 
 ## Quick Start
 
