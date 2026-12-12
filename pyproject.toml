@@ -28,7 +28,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "cloud-idaas-core>=0.0.8b0",
+    "cloud-idaas-core>=0.0.9b0",
     "alibabacloud-credentials>=1.0.0",
 ]
 

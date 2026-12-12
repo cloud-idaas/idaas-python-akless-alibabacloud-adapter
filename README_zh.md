@@ -28,7 +28,7 @@ Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_
 
 - Python >= 3.9
 - 依赖：
-  - cloud-idaas-core >= 0.0.8b0
+  - cloud-idaas-core >= 0.0.9b0
   - alibabacloud-credentials >= 1.0.0
 - 可选的云服务 SDK
   - oss2 >= 2.18.0 (`oss-v1`)
@@ -180,7 +180,7 @@ client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_prov
 
 搭配 Core 0.0.9b0 时，可重试的刷新失败会触发冷却期。冷却期内跳过刷新，仅在刷新策略允许时返回仍有效的缓存凭据。收到明确的认证或授权拒绝时，Provider 会停止交付旧凭据。
 
-搭配 Core 0.0.9b0 时，在 `IDaaSPamAlibabaCloudCredentialsProvider` 上修改 `role_arn` 或替换 `oidc_token_provider` 会清除旧身份的 STS 缓存和冷却状态，后续访问按新身份获取凭据。搭配 Core 0.0.8b0 时，切换身份请创建新的 Provider，并让云 SDK 客户端使用新 Provider。已返回的 STS 快照由调用方持有，仍受原有效期和云服务权限约束。
+搭配 Core 0.0.9b0 时，在 `IDaaSPamAlibabaCloudCredentialsProvider` 上修改 `role_arn` 或替换 `oidc_token_provider` 会清除旧身份的 STS 缓存和冷却状态，后续访问按新身份获取凭据。已返回的 STS 快照由调用方持有，仍受原有效期和云服务权限约束。
 
 如果通过工厂获取 OSS V1、OSS V2 或 SLS 的 Provider，请用新身份重新创建 Provider，并让服务客户端使用它。
 

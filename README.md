@@ -28,7 +28,7 @@ When upgrading, check existing duration settings against the supported range and
 
 - Python >= 3.9
 - Dependencies:
-  - cloud-idaas-core >= 0.0.8b0
+  - cloud-idaas-core >= 0.0.9b0
   - alibabacloud-credentials >= 1.0.0
 - Optional cloud SDKs
   - oss2 >= 2.18.0 (`oss-v1`)
@@ -180,7 +180,7 @@ client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_prov
 
 With Core 0.0.9b0, a retryable refresh failure starts a cooldown. During cooldown, the provider skips refresh and returns an unexpired cached credential only if the refresh policy permits it. An explicit authentication or authorization refusal stops delivery of the cached credential.
 
-With Core 0.0.9b0, changing `role_arn` or replacing `oidc_token_provider` on `IDaaSPamAlibabaCloudCredentialsProvider` clears the prior identity's STS cache and cooldown. Subsequent access fetches credentials for the new identity. With Core 0.0.8b0, create a new provider and configure your cloud SDK client to use it when changing identities. Callers retain previously returned STS snapshots, subject to their original expiration and cloud permissions.
+With Core 0.0.9b0, changing `role_arn` or replacing `oidc_token_provider` on `IDaaSPamAlibabaCloudCredentialsProvider` clears the prior identity's STS cache and cooldown. Subsequent access fetches credentials for the new identity. Callers retain previously returned STS snapshots, subject to their original expiration and cloud permissions.
 
 If you use the OSS V1, OSS V2, or SLS credential factory method, create a new provider with the new identity and configure the service client to use it.
 
