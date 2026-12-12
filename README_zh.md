@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
-[![Version](https://img.shields.io/badge/version-0.0.4b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.5b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
 
 简体中文 | [English](README.md)
 
@@ -19,7 +19,7 @@ Provider 构造函数和凭证工厂方法支持可选关键字参数 `duration_
 
 ## 功能特性
 
-- **免 AK 认证**：无需长期 AccessKey，使用 OIDC Token 通过 IDaaS PAM 获取 STS 临时凭证，降低凭证泄露风险
+- **免 AK 认证**：无需长期 AccessKey，使用 IDaaS Access Token 通过 IDaaS PAM 获取 STS 临时凭证，降低凭证泄露风险
 - **多 SDK 适配**：为多个阿里云官方 SDK 提供凭证提供器适配，包括 OSS V1、OSS V2 和 SLS
 - **自动凭证刷新**：内置凭证缓存和基于过期时间的自动刷新机制，确保凭证无缝轮转
 - **简单集成**：工厂类提供一行代码创建凭证提供器，最大程度降低集成成本
@@ -47,7 +47,7 @@ PAM 异常保留可用的 `error_code`、`request_id` 和 `status_code`，并对
 
 ## 前置准备
 
-本 SDK 依赖 [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core/)，使用本适配器前需要先完成 IDaaS Core SDK 的初始化。
+本适配器依赖 [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core/)。按下文使用 Core 工厂的默认配置时，需要先初始化 Core。直接构造 Provider 时可显式传入 PAM 端点、实例 ID 和凭据源。
 
 1. 安装并配置 `cloud-idaas-core`，详情参见 [cloud-idaas-core README](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README_zh.md)。
 
@@ -176,6 +176,14 @@ sls_provider = IDaaSPamAklessCredentialFactory.get_sls_credential_provider(
 client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_provider)
 ```
 
+## 凭据刷新与身份切换
+
+搭配 Core 0.0.9b0 时，可重试的刷新失败会触发冷却期。冷却期内跳过刷新，仅在刷新策略允许时返回仍有效的缓存凭据。收到明确的认证或授权拒绝时，Provider 会停止交付旧凭据。
+
+搭配 Core 0.0.9b0 时，在 `IDaaSPamAlibabaCloudCredentialsProvider` 上修改 `role_arn` 或替换 `oidc_token_provider` 会清除旧身份的 STS 缓存和冷却状态，后续访问按新身份获取凭据。搭配 Core 0.0.8b0 时，切换身份请创建新的 Provider，并让云 SDK 客户端使用新 Provider。已返回的 STS 快照由调用方持有，仍受原有效期和云服务权限约束。
+
+如果通过工厂获取 OSS V1、OSS V2 或 SLS 的 Provider，请用新身份重新创建 Provider，并让服务客户端使用它。
+
 ## API 参考
 
 ### IDaaSPamAklessCredentialFactory
@@ -191,7 +199,7 @@ client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_prov
 
 ### IDaaSPamAlibabaCloudCredentialsProvider
 
-核心凭证提供器，使用 OIDC Token 从 PAM API 获取 STS 临时凭证。
+核心凭证提供器，使用 IDaaS Access Token 从 PAM API 获取 STS 临时凭证。
 
 | 参数 | 类型 | 必填 | 默认值 | 描述 |
 |------|------|------|--------|------|
@@ -207,7 +215,7 @@ client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_prov
 | 变量名 | 描述 |
 |--------|------|
 | `ALIBABA_CLOUD_ROLE_ARN` | RAM 角色 ARN，未显式提供 `role_arn` 时使用 |
-| `ALIBABA_CLOUD_OIDC_TOKEN_FILE` | OIDC Token 文件路径，用于 OIDC Token 提供器 |
+| `ALIBABA_CLOUD_OIDC_TOKEN_FILE` | PAM scope 已授权的 IDaaS Access Token 文件路径。文件只存令牌，直接构造且未传入凭据源时读取。 |
 
 ## 支持与反馈
 

@@ -118,12 +118,12 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         if duration_seconds is not None:
             self.duration_seconds = duration_seconds
 
-        self.role_arn: str = role_arn if role_arn else os.environ.get(_ENVIRONMENT_ROLE_ARN_KEY, "")
+        self.role_arn = role_arn if role_arn else os.environ.get(_ENVIRONMENT_ROLE_ARN_KEY, "")
         if not self.role_arn:
             raise ValueError("RoleArn or environment variable ALIBABA_CLOUD_ROLE_ARN cannot be empty.")
 
         if oidc_token_provider is not None:
-            self.oidc_token_provider: OidcTokenProvider = oidc_token_provider
+            self.oidc_token_provider = oidc_token_provider
         else:
             oidc_token_file = os.environ.get(_ENVIRONMENT_OIDC_TOKEN_FILE_KEY)
             self.oidc_token_provider = FileOidcTokenProvider(oidc_token_file)
@@ -151,6 +151,57 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
             stale_value_behavior=stale_value_behavior,
             share_refresh=True,
         )
+        enable_backoff = getattr(self._cached_result_supplier, "_enable_failure_backoff", None)
+        if enable_backoff is not None:
+            enable_backoff()
+
+    @property
+    def role_arn(self) -> str:
+        return self._role_arn
+
+    @role_arn.setter
+    def role_arn(self, value: str) -> None:
+        self._set_pam_identity("_role_arn", value)
+
+    @property
+    def oidc_token_provider(self) -> OidcTokenProvider:
+        return self._oidc_token_provider
+
+    @oidc_token_provider.setter
+    def oidc_token_provider(self, value: OidcTokenProvider) -> None:
+        self._set_pam_identity("_oidc_token_provider", value)
+
+    def _set_pam_identity(self, name: str, value: object) -> None:
+        cache = getattr(self, "_cached_result_supplier", None)
+        replace_identity = getattr(cache, "_replace_refresh_identity", None)
+        state = vars(self)
+        if name not in state or replace_identity is None:
+            state[name] = value
+            return
+
+        retired: tuple[object, ...] = ()
+
+        def update() -> bool:
+            nonlocal retired
+            previous = state[name]
+            if previous is value:
+                return False
+            same_role = (
+                name == "_role_arn"
+                and isinstance(previous, str)
+                and isinstance(value, str)
+                and str.__eq__(previous, value)
+            )
+            retired = (previous, state.get("_oidc_token"), state.get("_expiration"))
+            state[name] = value
+            if same_role:
+                return False
+            state.update(_oidc_token=None, _expiration=None)
+            return True
+
+        replace_identity(update)
+        # Releasing a caller-owned source can run its finalizer outside the cache lock.
+        del retired
 
     @property
     def duration_seconds(self) -> int:
@@ -316,12 +367,28 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
             CredentialException: If the request or response parsing fails.
         """
         endpoint = https_endpoint(self.developer_api_endpoint)
-        token = read_credential_source(self.oidc_token_provider.get_oidc_token)
-        if not isinstance(token, str) or not token.strip() or not token.isprintable():
-            raise CredentialException("InvalidTokenResponse", "Credential provider did not return a valid Bearer token")
-        self._oidc_token = token
+        snapshot = getattr(self._cached_result_supplier, "_snapshot_refresh_source", lambda read: read())
+        role_arn, source = self.role_arn, self.oidc_token_provider
+        snapshot(lambda: None)
+        state = vars(self)
 
-        queries = {CLOUD_ACCOUNT_ROLE_EXTERNAL_ID: self.role_arn}
+        def publish_diagnostic(name: str, value: object) -> object:
+            previous = state.get(name)
+            state[name] = value
+            return previous
+
+        def read_token() -> str:
+            token = source.get_oidc_token()
+            if not isinstance(token, str) or not token.strip() or not token.isprintable():
+                raise CredentialException(
+                    "InvalidTokenResponse", "Credential provider did not return a valid Bearer token"
+                )
+            return token
+
+        token = read_credential_source(read_token)
+        snapshot(lambda: publish_diagnostic("_oidc_token", token))
+
+        queries = {CLOUD_ACCOUNT_ROLE_EXTERNAL_ID: role_arn}
         if self._duration_seconds is not None:
             queries[CLOUD_ACCOUNT_ROLE_DURATION_SECONDS] = str(self._duration_seconds)
 
@@ -337,6 +404,7 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
 
         http_request = HttpRequest.builder().http_method(HttpMethod.GET).url(url).headers(headers).build()
 
+        snapshot(lambda: None)
         response = call_external(lambda: client.send(http_request), secrets=(token,))
         data, access_credential, sts_token = read_sts(
             response,
@@ -376,5 +444,5 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
                 code="ExpiredCredential",
             )
         result = RefreshResult.from_expiration(credential, now, expiration_datetime)
-        self._expiration = expiration_datetime
+        snapshot(lambda: publish_diagnostic("_expiration", expiration_datetime))
         return result

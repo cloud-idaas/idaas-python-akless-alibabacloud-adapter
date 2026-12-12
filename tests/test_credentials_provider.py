@@ -661,12 +661,15 @@ def test_plain_text_gateway_error_preserves_metadata_without_body(monkeypatch):
 @pytest.mark.parametrize("status,exception_type", [(403, ClientException), (503, ServerException)])
 def test_public_error_preserves_service_diagnostics(status, exception_type, monkeypatch):
     from cloud_idaas.adapter.alibabacloud.pam._pam_response import PamHttpClient
+    _retry_hint = pytest.importorskip("cloud_idaas.core.http._retry_hint")
+
+    monkeypatch.setattr(_retry_hint.time, "monotonic", lambda: 100.0)
 
     provider = _build_provider()
     client = PamHttpClient()
     raw_response = MagicMock(
         status=status,
-        headers={"X-Acs-RequestId": "req-role-failure"},
+        headers={"X-Acs-RequestId": "req-role-failure", "Retry-After": "120"},
         data=json.dumps(
             {
                 "errorCode": "RoleUnavailable",
@@ -679,6 +682,11 @@ def test_public_error_preserves_service_diagnostics(status, exception_type, monk
     with pytest.raises(exception_type) as caught:
         provider.get_credentials()
     error = caught.value
+    if status == 503:
+        assert error._retry_hint.not_before == 220
+        assert error._cooling_down.until >= 220
+    else:
+        assert not hasattr(error, "_retry_hint")
     assert (error.status_code, error.error_code, error.request_id) == (
         status,
         "RoleUnavailable",

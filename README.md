@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)](LICENSE)
 [![Development Status](https://img.shields.io/badge/status-Beta-orange)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
-[![Version](https://img.shields.io/badge/version-0.0.4b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
+[![Version](https://img.shields.io/badge/version-0.0.5b0-blue)](https://pypi.org/project/cloud-idaas-akless-alibabacloud-adapter/)
 
 [简体中文](README_zh.md) | English
 
@@ -19,7 +19,7 @@ When upgrading, check existing duration settings against the supported range and
 
 ## Features
 
-- **AK-free Authentication**: Eliminates the need for long-term AccessKey, uses OIDC Token to obtain STS temporary credentials via IDaaS PAM, reducing the risk of credential leakage
+- **AK-free Authentication**: Eliminates the need for long-term AccessKey, uses an IDaaS Access Token to obtain STS temporary credentials via IDaaS PAM, reducing the risk of credential leakage
 - **Multi-SDK Adaptation**: Provides credential provider adapters for multiple Alibaba Cloud SDKs, including OSS V1, OSS V2, and SLS
 - **Automatic Credential Refresh**: Built-in credential caching and automatic refresh based on expiration time, ensuring seamless credential rotation
 - **Simple Integration**: Factory class provides one-line creation of credential providers, minimizing integration effort
@@ -47,7 +47,7 @@ PAM failures expose `error_code`, `request_id` and `status_code` when available.
 
 ## Prerequisites
 
-This SDK depends on [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core/). You need to complete the IDaaS Core SDK initialization before using this adapter.
+This adapter depends on [cloud-idaas-core](https://pypi.org/project/cloud-idaas-core/). Initialize Core if you use its factory defaults as shown below. To construct the provider directly, supply the PAM endpoint, instance ID and token source.
 
 1. Install and configure `cloud-idaas-core`, refer to [cloud-idaas-core README](https://github.com/cloud-idaas/idaas-python-core-sdk/blob/main/README.md) for details.
 
@@ -176,6 +176,14 @@ sls_provider = IDaaSPamAklessCredentialFactory.get_sls_credential_provider(
 client = LogClient("cn-hangzhou.log.aliyuncs.com", credentials_provider=sls_provider)
 ```
 
+## Credential refresh and identity changes
+
+With Core 0.0.9b0, a retryable refresh failure starts a cooldown. During cooldown, the provider skips refresh and returns an unexpired cached credential only if the refresh policy permits it. An explicit authentication or authorization refusal stops delivery of the cached credential.
+
+With Core 0.0.9b0, changing `role_arn` or replacing `oidc_token_provider` on `IDaaSPamAlibabaCloudCredentialsProvider` clears the prior identity's STS cache and cooldown. Subsequent access fetches credentials for the new identity. With Core 0.0.8b0, create a new provider and configure your cloud SDK client to use it when changing identities. Callers retain previously returned STS snapshots, subject to their original expiration and cloud permissions.
+
+If you use the OSS V1, OSS V2, or SLS credential factory method, create a new provider with the new identity and configure the service client to use it.
+
 ## API Reference
 
 ### IDaaSPamAklessCredentialFactory
@@ -191,7 +199,7 @@ Factory class providing static methods to create credential providers.
 
 ### IDaaSPamAlibabaCloudCredentialsProvider
 
-Core credentials provider that obtains STS temporary credentials from PAM API using OIDC Token.
+Core credentials provider that obtains STS temporary credentials from PAM API using an IDaaS Access Token.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -207,7 +215,7 @@ Core credentials provider that obtains STS temporary credentials from PAM API us
 | Variable | Description |
 |----------|-------------|
 | `ALIBABA_CLOUD_ROLE_ARN` | RAM role ARN. Used when `role_arn` is not explicitly provided |
-| `ALIBABA_CLOUD_OIDC_TOKEN_FILE` | Path to the OIDC Token file. Used for OIDC Token provider |
+| `ALIBABA_CLOUD_OIDC_TOKEN_FILE` | Path to a file containing only the IDaaS Access Token authorized for the PAM scope. Used when the provider is constructed without an explicit token source. |
 
 ## Support and Feedback
 
