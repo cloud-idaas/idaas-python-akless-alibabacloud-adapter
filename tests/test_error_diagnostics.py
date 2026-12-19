@@ -140,7 +140,7 @@ def test_public_failure_diagnostics(stage, failure_kind, code, monkeypatch, capl
     try:
         if stage == "token":
             with pytest.raises(CacheException) as caught:
-                factory.init_with_config(config)
+                factory.init_with_config(config, sleeper=lambda _: None)
         else:
             factory.init_with_config(config)
             provider = IDaaSPamAklessCredentialFactory.get_alibaba_cloud_credentials_provider(
@@ -168,7 +168,8 @@ def test_public_failure_diagnostics(stage, failure_kind, code, monkeypatch, capl
         if failure_kind == "401_secret_code":
             assert caught.value.status_code == 401
             assert caught.value.request_id is None
-        assert len(requests) == (1 if stage == "token" else 2)
+        expected = 4 if failure_kind in ("connect", "read") else 1
+        assert len(requests) == (expected if stage == "token" else 2)
     finally:
         factory.reset()
 

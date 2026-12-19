@@ -102,7 +102,9 @@ def test_pam_user_agent_identifies_adapter(explicit_inputs, override, proxy_cert
     else:
         package_version = version("cloud-idaas-akless-alibabacloud-adapter")
         component = f"idaas-python-akless-alibabacloud-adapter/{package_version}"
+        core_version = version("cloud-idaas-core")
         assert len(headers["PAM"]) == len(headers["Token"]) == 1
+        assert headers["PAM"][0].startswith(f"{component} idaas-python-core-sdk/{core_version} Python/")
         assert headers["PAM"][0].split().count(component) == 1
         assert component not in headers["Token"][0].split()
         assert "app/proxy-chain" in headers["PAM"][0].split()
@@ -144,7 +146,7 @@ def test_token_and_sts_share_core_proxy_precedence(
         pytest.param(True, "timeout", "ProxyConnectError", id="proxy-timeout"),
     ],
 )
-def test_real_connection_failure_is_not_retried(
+def test_real_connection_failure_only_retried_during_factory_warmup(
     enabled, stage, failure_kind, error_code, proxy_certificate, monkeypatch, tmp_path, caplog
 ):
     caplog.set_level(logging.DEBUG)
@@ -159,7 +161,7 @@ def test_real_connection_failure_is_not_retried(
         error_code=error_code,
         caplog=caplog,
     )
-    assert result["attempts"] == {"Token": 1, "PAM": 0 if stage == "Token" else 1}
+    assert result["attempts"] == ({"Token": 4, "PAM": 0} if stage == "Token" else {"Token": 1, "PAM": 1})
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -390,7 +392,7 @@ def check_chain(
         try:
 
             def obtain():
-                factory.init(str(config_path))
+                factory.init(str(config_path), sleeper=lambda _: None)
                 if change_environment:
                     monkeypatch.setenv("IDAAS_USE_HTTPS_PROXY", "false" if expected else "true")
                     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1" if expected else proxy_url)

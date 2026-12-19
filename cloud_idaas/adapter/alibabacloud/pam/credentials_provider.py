@@ -153,7 +153,10 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         )
         enable_backoff = getattr(self._cached_result_supplier, "_enable_failure_backoff", None)
         if enable_backoff is not None:
-            enable_backoff()
+            if hasattr(self._cached_result_supplier, "_cold_start_throttling_retry"):
+                enable_backoff(cold_start_throttling_retry=True)
+            else:
+                enable_backoff()
 
     @property
     def role_arn(self) -> str:
@@ -372,11 +375,6 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         snapshot(lambda: None)
         state = vars(self)
 
-        def publish_diagnostic(name: str, value: object) -> object:
-            previous = state.get(name)
-            state[name] = value
-            return previous
-
         def read_token() -> str:
             token = source.get_oidc_token()
             if not isinstance(token, str) or not token.strip() or not token.isprintable():
@@ -386,7 +384,7 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
             return token
 
         token = read_credential_source(read_token)
-        snapshot(lambda: publish_diagnostic("_oidc_token", token))
+        snapshot(lambda: None)
 
         queries = {CLOUD_ACCOUNT_ROLE_EXTERNAL_ID: role_arn}
         if self._duration_seconds is not None:
@@ -399,7 +397,7 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
         )
         headers = {
             HttpConstants.AUTHORIZATION_HEADER: [f"{HttpConstants.BEARER}{HttpConstants.SPACE}{token}"],
-            "User-Agent": [HttpClientFactory.get_user_agent(components=(adapter,))],
+            "User-Agent": [HttpClientFactory.get_user_agent(primary_component=adapter)],
         }
 
         http_request = HttpRequest.builder().http_method(HttpMethod.GET).url(url).headers(headers).build()
@@ -444,5 +442,11 @@ class IDaaSPamAlibabaCloudCredentialsProvider(AbstractRefreshedCredentialProvide
                 code="ExpiredCredential",
             )
         result = RefreshResult.from_expiration(credential, now, expiration_datetime)
-        snapshot(lambda: publish_diagnostic("_expiration", expiration_datetime))
+        def publish() -> None:
+            state.update(_oidc_token=token, _expiration=expiration_datetime)
+
+        if hasattr(result, "_on_commit"):
+            result._on_commit = publish
+        else:
+            snapshot(publish)
         return result
