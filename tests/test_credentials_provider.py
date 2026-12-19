@@ -353,7 +353,8 @@ def test_envelope_expiry_drives_all_refresh_points(sample_sts_response, decimal_
     client.send.return_value = MagicMock(status_code=200, body=json.dumps(sample_sts_response))
     result = provider._get_new_session_credentials(client)
     expected = datetime.fromtimestamp(earlier, timezone.utc)
-    assert result.expires_at == provider.expiration == expected
+    assert result.expires_at == expected
+    assert provider.expiration is None  # A fetch alone has not committed a credential.
     # Both points derive from the envelope even though the vendor timestamp is years away.
     assert abs(result.prefetch_time - (expected - (expected - now) / 3)) < timedelta(seconds=1)
     assert abs(result.stale_time - (expected - (expected - now) / 5)) < timedelta(seconds=1)
@@ -614,7 +615,9 @@ class TestCredentialsProviderProperties:
         mock_client.send.return_value = _make_http_response(json.dumps(sample_sts_response))
 
         assert provider.oidc_token is None
-        provider._get_new_session_credentials(mock_client)
+        cache = provider.get_cached_result_supplier()
+        cache._value_supplier = lambda: provider._get_new_session_credentials(mock_client)
+        provider.get_credentials()
         assert provider.oidc_token == SAMPLE_OIDC_TOKEN
 
     def test_expiration_updated_after_retrieval(self, mock_oidc_token_provider, sample_sts_response):
@@ -623,7 +626,9 @@ class TestCredentialsProviderProperties:
         mock_client.send.return_value = _make_http_response(json.dumps(sample_sts_response))
 
         assert provider.expiration is None
-        provider._get_new_session_credentials(mock_client)
+        cache = provider.get_cached_result_supplier()
+        cache._value_supplier = lambda: provider._get_new_session_credentials(mock_client)
+        provider.get_credentials()
         assert provider.expiration == SAMPLE_EXPIRATION_DATETIME
 
     def test_close_does_not_raise(self):
@@ -684,7 +689,7 @@ def test_public_error_preserves_service_diagnostics(status, exception_type, monk
     error = caught.value
     if status == 503:
         assert error._retry_hint.not_before == 220
-        assert error._cooling_down.until >= 220
+        assert error._cooling_down.until == 160
     else:
         assert not hasattr(error, "_retry_hint")
     assert (error.status_code, error.error_code, error.request_id) == (

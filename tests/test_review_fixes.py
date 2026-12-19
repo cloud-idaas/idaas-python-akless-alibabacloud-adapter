@@ -181,8 +181,8 @@ def test_core_refresh_preserves_snapshot(monkeypatch, sample_sts_response):
     provider = _build_provider()
     client = client_for(sample_sts_response)
     monkeypatch.setattr(provider_module, "PamHttpClient", Mock(return_value=client))
-    result = provider._refresh_credential()
-    assert result.value.pam_expires_at == provider.expiration
+    credential = provider.get_credentials()
+    assert credential.pam_expires_at == provider.expiration
 
 
 def test_real_environment_oidc_file_fallback(tmp_path, monkeypatch, sample_sts_response):
